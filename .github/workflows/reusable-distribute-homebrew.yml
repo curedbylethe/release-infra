@@ -1,0 +1,163 @@
+name: Reusable Distribute Homebrew
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Published release tag (for example v1.2.3)"
+        required: true
+        type: string
+      tap_repository:
+        description: "Target Homebrew tap repository (owner/repo)"
+        required: true
+        type: string
+      kind:
+        description: "Update kind: tarball-formula, git-formula, or cask"
+        required: true
+        type: string
+      package_name:
+        description: "Formula or cask name without .rb extension"
+        required: true
+        type: string
+      file_path:
+        description: "Path within tap repository (for example Formula/mytool.rb)"
+        required: true
+        type: string
+      release_infra_ref:
+        description: "Pinned commit SHA or tag of curedbylethe/release-infra"
+        required: true
+        type: string
+      checksums_artifact:
+        description: "Optional SHA256SUMS artifact name (used for cask updates)"
+        required: false
+        default: ""
+        type: string
+      arm_asset:
+        description: "Archive filename for arm64 in SHA256SUMS (multi-arch cask)"
+        required: false
+        default: ""
+        type: string
+      intel_asset:
+        description: "Archive filename for amd64 in SHA256SUMS (multi-arch cask)"
+        required: false
+        default: ""
+        type: string
+      single_asset:
+        description: "Archive filename in SHA256SUMS (single-arch cask)"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        description: "Fine-grained PAT or GitHub App token with Contents and Pull Requests write on tap_repository"
+        required: false
+      TAP_APP_ID:
+        description: "Optional GitHub App ID for short-lived tap token minting"
+        required: false
+      TAP_APP_PRIVATE_KEY:
+        description: "Optional GitHub App private key for short-lived tap token minting"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-homebrew-${{ inputs.tap_repository }}-${{ inputs.package_name }}
+  cancel-in-progress: false
+
+jobs:
+  update-tap:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Detect optional GitHub App credentials
+        id: has-app
+        env:
+          HAS_APP: ${{ secrets.TAP_APP_ID != '' && secrets.TAP_APP_PRIVATE_KEY != '' }}
+        run: echo "present=${HAS_APP}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint optional GitHub App token for tap repository
+        id: app-token
+        if: steps.has-app.outputs.present == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.TAP_APP_ID }}
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
+          repositories: ${{ inputs.tap_repository }}
+
+      - name: Determine tap credentials
+        id: auth
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          PAT_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -eu
+          if [ -n "$APP_TOKEN" ] || [ -n "$PAT_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Homebrew tap update skipped: configure TAP_APP_ID/TAP_APP_PRIVATE_KEY or HOMEBREW_TAP_TOKEN." >&2
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release-infra
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: .release-infra-tooling
+          persist-credentials: false
+
+      - name: Checkout tap repository
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.tap_repository }}
+          path: tap
+          token: ${{ steps.app-token.outputs.token || secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Download checksums artifact
+        if: steps.auth.outputs.enabled == 'true' && inputs.checksums_artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.checksums_artifact }}
+          path: checksums
+
+      - name: Set up Python
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Update formula or cask and open idempotent PR
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          KIND: ${{ inputs.kind }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          FILE_PATH: ${{ inputs.file_path }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          ARM_ASSET: ${{ inputs.arm_asset }}
+          INTEL_ASSET: ${{ inputs.intel_asset }}
+          SINGLE_ASSET: ${{ inputs.single_asset }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          args=("$KIND" --file "tap/${FILE_PATH}" --version "$version" --tap-repo tap --name "$PACKAGE_NAME" --open-pr)
+          if [ "$KIND" = "tarball-formula" ]; then
+            url="https://github.com/${SOURCE_REPO}/archive/refs/tags/${TAG}.tar.gz"
+            curl -fsSL "$url" -o "$RUNNER_TEMP/src.tar.gz"
+            sha="$(sha256sum "$RUNNER_TEMP/src.tar.gz" | cut -d' ' -f1)"
+            args+=(--url "$url" --sha256 "$sha")
+          elif [ "$KIND" = "git-formula" ]; then
+            args+=(--tag "$TAG" --revision "$SOURCE_SHA")
+          else
+            args+=(--checksums checksums/SHA256SUMS)
+            [ -n "$ARM_ASSET" ] && args+=(--arm-asset "$ARM_ASSET")
+            [ -n "$INTEL_ASSET" ] && args+=(--intel-asset "$INTEL_ASSET")
+            [ -n "$SINGLE_ASSET" ] && args+=(--single-asset "$SINGLE_ASSET")
+          fi
+          python3 .release-infra-tooling/scripts/release_infra/homebrew_tap.py "${args[@]}"

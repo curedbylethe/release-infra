@@ -1,0 +1,108 @@
+name: Reusable Build Rust
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref or tag to build"
+        required: true
+        type: string
+      toolchain:
+        description: "Pinned Rust toolchain version"
+        required: false
+        default: stable
+        type: string
+      matrix_json:
+        description: "JSON array of build legs ({runner, target, container?, apt_packages?, smoke_cmd?})"
+        required: true
+        type: string
+      build_command:
+        description: "Shell command building and packaging TARGET into dist/"
+        required: true
+        type: string
+      smoke_command:
+        description: "Optional smoke-test command run after packaging"
+        required: false
+        default: ""
+        type: string
+      artifact_prefix:
+        description: "Prefix for uploaded workflow artifacts"
+        required: false
+        default: release-assets-rust
+        type: string
+    secrets:
+      BUILD_SECRET_1:
+        description: "Optional build-time secret exposed as BUILD_SECRET_1"
+        required: false
+      BUILD_SECRET_2:
+        description: "Optional build-time secret exposed as BUILD_SECRET_2"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix_json) }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container || null }}
+    permissions:
+      contents: read
+    steps:
+      - name: Install optional container system packages
+        if: matrix.apt_packages != ''
+        shell: bash
+        env:
+          APT_PACKAGES: ${{ matrix.apt_packages }}
+        run: |
+          set -euo pipefail
+          apt-get update
+          # shellcheck disable=SC2086
+          apt-get install -y --no-install-recommends $APT_PACKAGES
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}-${{ runner.arch }}
+
+      - name: Build and package Rust target
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.ref }}
+          VERSION: ${{ inputs.ref }}
+          TARGET: ${{ matrix.target }}
+          BUILD_SECRET_1: ${{ secrets.BUILD_SECRET_1 }}
+          BUILD_SECRET_2: ${{ secrets.BUILD_SECRET_2 }}
+        run: ${{ inputs.build_command }}
+
+      - name: Run smoke test
+        if: inputs.smoke_command != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.ref }}
+          TARGET: ${{ matrix.target }}
+        run: ${{ inputs.smoke_command }}
+
+      - name: Upload built Rust artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_prefix }}-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

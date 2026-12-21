@@ -1,0 +1,101 @@
+name: Reusable Prepare Release
+
+on:
+  workflow_call:
+    inputs:
+      bump_or_version:
+        description: "Explicit bump (patch, minor, major) or exact semver version"
+        required: true
+        type: string
+      mode:
+        description: "Branch mode: pr (protected branches) or direct"
+        required: false
+        default: pr
+        type: string
+      default_branch:
+        description: "Default branch name"
+        required: false
+        default: main
+        type: string
+      release_infra_ref:
+        description: "Pinned commit SHA or tag of curedbylethe/release-infra"
+        required: true
+        type: string
+      dry_run:
+        description: "Preview without pushing or opening a PR"
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      RELEASE_TOKEN:
+        description: "Optional token for pushing release branch/tag and opening PRs (falls back to GITHUB_TOKEN)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prepare-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+
+      - name: Checkout release-infra
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: .release-infra-tooling
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install pinned release-it
+        working-directory: .release-infra-tooling
+        run: npm ci
+
+      - name: Install pinned git-cliff
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: git-cliff@2.14.2
+
+      - name: Configure git author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "4189824+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run explicit release command
+        env:
+          BUMP_OR_VERSION: ${{ inputs.bump_or_version }}
+          MODE: ${{ inputs.mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -eu
+          args=("$BUMP_OR_VERSION" --repo . --mode "$MODE")
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          .release-infra-tooling/bin/release "${args[@]}"
