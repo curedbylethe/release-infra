@@ -1,0 +1,24 @@
+# GoReleaser v2 OSS publisher for Swift/macOS .app bundles built on macOS runners.
+# Code signing and notarization execute via reusable-build-swift.yml before publishing
+# (GoReleaser native notarize and app_bundles require GoReleaser Pro).
+version: 2
+
+builds:
+  - skip: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'

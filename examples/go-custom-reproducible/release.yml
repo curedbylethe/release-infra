@@ -1,0 +1,39 @@
+name: Release Go Custom Reproducible
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: curedbylethe/release-infra/.github/workflows/reusable-build-go.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    with:
+      ref: ${{ github.ref_name }}
+      build_command: |
+        set -eu
+        commit=$(git rev-parse HEAD)
+        go run scripts/build-release.go --version "$RELEASE_TAG" --commit "$commit" --out dist
+        go run scripts/build-release.go --version "$RELEASE_TAG" --commit "$commit" --out /tmp/dist-verify
+        diff -u dist/SHA256SUMS /tmp/dist-verify/SHA256SUMS
+        rm -f dist/SHA256SUMS
+
+  publish:
+    needs: build
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ github.ref_name }}
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      goreleaser_config: .goreleaser.yaml
+      artifact_pattern: release-assets-go

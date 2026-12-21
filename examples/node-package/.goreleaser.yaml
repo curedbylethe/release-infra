@@ -1,0 +1,24 @@
+# GoReleaser v2 OSS publisher for Node.js packages packed via npm pack.
+# GoReleaser publishes the GitHub Release and SHA256SUMS; npm publishing
+# executes separately via reusable-distribute-npm.yml with OIDC provenance.
+version: 2
+
+builds:
+  - skip: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'

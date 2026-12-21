@@ -1,0 +1,28 @@
+name: Release Go CLI
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ github.ref_name }}
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      goreleaser_config: .goreleaser.yaml
+      go_version_file: go.mod
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

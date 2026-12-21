@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/release-it@21.3.0/schema/release-it.json",
+  "github": {
+    "release": false
+  },
+  "npm": {
+    "publish": false
+  }
+}
