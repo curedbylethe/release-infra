@@ -165,9 +165,8 @@ def update_cask(
     return updated
 
 
-def open_or_reuse_pr(tap_repo: Path, *, branch: str, title: str, body: str, dry_run: bool = False) -> str:
-    if dry_run:
-        return f"dry-run:{branch}"
+def sync_tap_branch(tap_repo: Path, *, branch: str, title: str, target_file: Path, updated_content: str) -> bool:
+    """Switch to or create bump branch, write updated_content, commit/push if changed. Returns True if pushed."""
     check = subprocess.run(
         ["git", "-C", str(tap_repo), "ls-remote", "--exit-code", "--heads", "origin", branch],
         text=True,
@@ -179,20 +178,39 @@ def open_or_reuse_pr(tap_repo: Path, *, branch: str, title: str, body: str, dry_
         subprocess.run(["git", "-C", str(tap_repo), "checkout", "-B", branch, f"origin/{branch}"], check=True)
     else:
         subprocess.run(["git", "-C", str(tap_repo), "checkout", "-B", branch], check=True)
-        status = subprocess.run(
-            ["git", "-C", str(tap_repo), "status", "--porcelain"],
-            text=True,
-            capture_output=True,
-            check=True,
-        ).stdout.strip()
-        if status:
-            subprocess.run(["git", "-C", str(tap_repo), "config", "user.name", "github-actions[bot]"], check=True)
-            subprocess.run(
-                ["git", "-C", str(tap_repo), "config", "user.email", "4189824+github-actions[bot]@users.noreply.github.com"],
-                check=True,
-            )
-            subprocess.run(["git", "-C", str(tap_repo), "commit", "-am", title], check=True)
-            subprocess.run(["git", "-C", str(tap_repo), "push", "origin", branch], check=True)
+
+    target_file.write_text(updated_content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(tap_repo), "add", "--", str(target_file)], check=True)
+    diff_res = subprocess.run(
+        ["git", "-C", str(tap_repo), "diff", "--cached", "--quiet"],
+        check=False,
+    )
+    if diff_res.returncode == 0:
+        return False
+
+    subprocess.run(["git", "-C", str(tap_repo), "config", "user.name", "github-actions[bot]"], check=True)
+    subprocess.run(
+        ["git", "-C", str(tap_repo), "config", "user.email", "4189824+github-actions[bot]@users.noreply.github.com"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(tap_repo), "commit", "-m", title], check=True)
+    subprocess.run(["git", "-C", str(tap_repo), "push", "origin", branch], check=True)
+    return True
+
+
+def open_or_reuse_pr(
+    tap_repo: Path,
+    *,
+    branch: str,
+    title: str,
+    body: str,
+    target_file: Path,
+    updated_content: str,
+    dry_run: bool = False,
+) -> str:
+    if dry_run:
+        return f"dry-run:{branch}"
+    sync_tap_branch(tap_repo, branch=branch, title=title, target_file=target_file, updated_content=updated_content)
 
     existing = subprocess.run(
         ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"],
@@ -279,7 +297,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         sys.stdout.write(updated)
         return 0
-    args.file.write_text(updated, encoding="utf-8")
 
     if args.open_pr:
         if not args.tap_repo or not args.name:
@@ -292,9 +309,14 @@ def main(argv: list[str] | None = None) -> int:
             branch=branch,
             title=f"{args.name} {ver}",
             body=f"Bump `{args.name}` to `{ver}`.",
+            target_file=args.file,
+            updated_content=updated,
             dry_run=args.dry_run,
         )
         print(url)
+        return 0
+
+    args.file.write_text(updated, encoding="utf-8")
     return 0
 
 

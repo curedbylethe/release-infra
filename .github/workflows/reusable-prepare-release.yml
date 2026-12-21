@@ -52,6 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.default_branch }}
+          path: repo
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
 
@@ -60,7 +61,7 @@ jobs:
         with:
           repository: curedbylethe/release-infra
           ref: ${{ inputs.release_infra_ref }}
-          path: .release-infra-tooling
+          path: tooling
           persist-credentials: false
 
       - name: Set up Python
@@ -74,7 +75,7 @@ jobs:
           node-version: "22"
 
       - name: Install pinned release-it
-        working-directory: .release-infra-tooling
+        working-directory: tooling
         run: npm ci
 
       - name: Install pinned git-cliff
@@ -84,8 +85,8 @@ jobs:
 
       - name: Configure git author
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "4189824+github-actions[bot]@users.noreply.github.com"
+          git -C repo config user.name "github-actions[bot]"
+          git -C repo config user.email "4189824+github-actions[bot]@users.noreply.github.com"
 
       - name: Run explicit release command
         env:
@@ -94,8 +95,8 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -eu
-          args=("$BUMP_OR_VERSION" --repo . --mode "$MODE")
+          args=("$BUMP_OR_VERSION" --repo repo --mode "$MODE")
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
-          .release-infra-tooling/bin/release "${args[@]}"
+          tooling/bin/release "${args[@]}"

@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -180,13 +181,30 @@ def _write_merged_release_it_config(
         else (["--absorb-unreleased"] if policy == "absorb" else [])
     )
     hooks: list[str] = []
+    staged_paths: list[str] = [changelog_rel]
     if manifest_path.exists() and manifest.get("version_files"):
+        for spec in manifest.get("version_files", []):
+            rel = spec.get("path")
+            if rel:
+                staged_paths.append(str(rel))
         hooks.append(
-            f"python3 {REPO_ROOT / 'scripts/release_infra/version_files.py'} update "
-            f"--repo . --manifest {manifest_path} --version {version}"
+            " ".join(
+                [
+                    "python3",
+                    shlex.quote(str(REPO_ROOT / "scripts/release_infra/version_files.py")),
+                    "update",
+                    "--repo",
+                    ".",
+                    "--manifest",
+                    shlex.quote(str(manifest_path)),
+                    "--version",
+                    shlex.quote(version),
+                ]
+            )
         )
     splice_cmd = " ".join(
-        [
+        shlex.quote(part)
+        for part in [
             "python3",
             str(REPO_ROOT / "scripts/release_infra/changelog_splice.py"),
             changelog_rel,
@@ -197,6 +215,7 @@ def _write_merged_release_it_config(
         ]
     )
     hooks.append(splice_cmd)
+    hooks.append("git add -- " + " ".join(shlex.quote(p) for p in dict.fromkeys(staged_paths)))
     config.setdefault("hooks", {})["after:bump"] = hooks
 
     # Explicitly stage modified changelog and version files if package.json is absent.
@@ -259,6 +278,13 @@ def cmd_release(args: argparse.Namespace) -> int:
 
     if not args.no_fetch:
         _run(["git", "fetch", "origin", default_branch, "--tags"], repo)
+        head_sha = _run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+        remote_sha = _run(["git", "rev-parse", f"origin/{default_branch}"], repo).stdout.strip()
+        if head_sha != remote_sha:
+            raise ReleaseCLIError(
+                f"Local HEAD ({head_sha[:7]}) is not synced with origin/{default_branch} ({remote_sha[:7]}). "
+                "Pull or rebase before releasing."
+            )
 
     current = current_version_from_tags(repo, "HEAD")
     next_version = resolve_next_version(current, args.target)

@@ -193,6 +193,13 @@ def fetch_github_prs_for_commits(
     if "/" not in github_repo:
         raise ChangelogError(f"Invalid GitHub repository '{github_repo}'; expected owner/repo")
     owner, name = github_repo.split("/", 1)
+    ident_re = re.compile(r"^[A-Za-z0-9._-]+$")
+    sha_re = re.compile(r"^[0-9a-fA-F]{40}$")
+    if not ident_re.match(owner) or not ident_re.match(name):
+        raise ChangelogError(f"Invalid GitHub repository identifier '{github_repo}'.")
+    for sha in commit_shas:
+        if not sha_re.match(sha):
+            raise ChangelogError(f"Invalid commit SHA '{sha}'; expected 40 hex characters.")
     result: dict[str, list[dict[str, Any]]] = {}
 
     for start in range(0, len(commit_shas), batch_size):

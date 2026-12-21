@@ -11,7 +11,7 @@ checksum:
   name_template: SHA256SUMS
   algorithm: sha256
   extra_files:
-    - glob: ./dist-stage/*
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'
 
 changelog:
   disable: false
@@ -22,4 +22,4 @@ release:
   replace_existing_draft: true
   replace_existing_artifacts: true
   extra_files:
-    - glob: ./dist-stage/*
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'

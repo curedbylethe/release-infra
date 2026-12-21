@@ -80,6 +80,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag }}
+          path: repo
           fetch-depth: 0
           persist-credentials: false
 
@@ -88,11 +89,11 @@ jobs:
         with:
           repository: curedbylethe/release-infra
           ref: ${{ inputs.release_infra_ref }}
-          path: .release-infra-tooling
+          path: tooling
           persist-credentials: false
 
       - name: Fetch default branch for ancestry check
-        run: git fetch origin "+refs/heads/${{ inputs.default_branch }}:refs/remotes/origin/${{ inputs.default_branch }}"
+        run: git -C repo fetch origin "+refs/heads/${{ inputs.default_branch }}:refs/remotes/origin/${{ inputs.default_branch }}"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -103,7 +104,7 @@ jobs:
         if: inputs.go_version_file != ''
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: ${{ inputs.go_version_file }}
+          go-version-file: repo/${{ inputs.go_version_file }}
           check-latest: false
 
       - name: Download staged build artifacts
@@ -122,8 +123,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          python3 .release-infra-tooling/scripts/release_infra/release_guard.py \
-            --repo . \
+          python3 tooling/scripts/release_infra/release_guard.py \
+            --repo repo \
             --tag "$TAG" \
             --branch-ref "origin/${DEFAULT_BRANCH}" \
             --notes-out "$RUNNER_TEMP/release-notes.md"
@@ -139,21 +140,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_STAGE_DIR: ${{ github.workspace }}/dist-stage
         with:
           distribution: goreleaser
           version: v2.20.6
+          workdir: repo
           args: release --clean --config ${{ inputs.goreleaser_config }} --release-notes ${{ runner.temp }}/release-notes.md
 
       - name: Attest release checksums
         if: inputs.attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-checksums: dist/SHA256SUMS
+          subject-checksums: repo/dist/SHA256SUMS
 
       - name: Upload checksums artifact for downstream distribution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checksums-${{ inputs.tag }}
-          path: dist/SHA256SUMS
+          path: repo/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
