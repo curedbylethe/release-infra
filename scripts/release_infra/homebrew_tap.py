@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -165,12 +167,11 @@ def update_cask(
     return updated
 
 
-def sync_tap_branch(tap_repo: Path, *, branch: str, title: str, target_file: Path, updated_content: str) -> bool:
-    """Switch to or create bump branch, write updated_content, commit/push if changed. Returns True if pushed."""
+def sync_tap_branch(tap_repo: Path, *, branch: str, title: str, target_file: Path, update: Callable[[str], str]) -> bool:
+    """Switch to or create bump branch, update its target file, commit/push if changed. Returns True if pushed."""
     repo_root = tap_repo.resolve()
-    resolved_target = target_file.resolve()
     try:
-        rel_target = str(resolved_target.relative_to(repo_root))
+        relative_target = Path(os.path.abspath(target_file)).relative_to(os.path.abspath(tap_repo))
     except ValueError as exc:
         raise TapError(f"Target file '{target_file}' is outside tap repository '{tap_repo}'.") from exc
 
@@ -181,13 +182,20 @@ def sync_tap_branch(tap_repo: Path, *, branch: str, title: str, target_file: Pat
         check=False,
     )
     if check.returncode == 0:
-        subprocess.run(["git", "-C", str(repo_root), "fetch", "origin", branch], check=True)
-        subprocess.run(["git", "-C", str(repo_root), "checkout", "-B", branch, f"origin/{branch}"], check=True)
-    else:
+        subprocess.run(["git", "-C", str(repo_root), "fetch", "origin", f"refs/heads/{branch}"], check=True)
+        subprocess.run(["git", "-C", str(repo_root), "checkout", "-B", branch, "FETCH_HEAD"], check=True)
+    elif check.returncode == 2:
         subprocess.run(["git", "-C", str(repo_root), "checkout", "-B", branch], check=True)
+    else:
+        raise TapError(f"Could not check tap branch {branch!r}: {check.stderr.strip()}")
 
-    resolved_target.write_text(updated_content, encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo_root), "add", "--", rel_target], check=True)
+    resolved_target = (repo_root / relative_target).resolve()
+    if not resolved_target.is_relative_to(repo_root):
+        raise TapError(f"Target file '{target_file}' is outside tap repository '{tap_repo}'.")
+    if not resolved_target.is_file():
+        raise TapError(f"File not found: {target_file}")
+    resolved_target.write_text(update(resolved_target.read_text(encoding="utf-8")), encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_root), "add", "--", str(resolved_target.relative_to(repo_root))], check=True)
     diff_res = subprocess.run(
         ["git", "-C", str(repo_root), "diff", "--cached", "--quiet"],
         check=False,
@@ -212,12 +220,9 @@ def open_or_reuse_pr(
     title: str,
     body: str,
     target_file: Path,
-    updated_content: str,
-    dry_run: bool = False,
+    update: Callable[[str], str],
 ) -> str:
-    if dry_run:
-        return f"dry-run:{branch}"
-    sync_tap_branch(tap_repo, branch=branch, title=title, target_file=target_file, updated_content=updated_content)
+    sync_tap_branch(tap_repo, branch=branch, title=title, target_file=target_file, update=update)
 
     existing = subprocess.run(
         ["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"],
@@ -258,20 +263,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--open-pr", action="store_true")
     args = parser.parse_args(argv)
 
-    if not args.file.exists():
-        print(f"error: file not found: {args.file}", file=sys.stderr)
-        return 1
-    content = args.file.read_text(encoding="utf-8")
-    try:
+    def update(content: str) -> str:
         if args.kind == "tarball-formula":
             if not args.url or not args.sha256:
                 raise TapError("tarball-formula requires --url and --sha256.")
-            updated = update_tarball_formula(content, version=args.version, url=args.url, sha256=args.sha256)
+            return update_tarball_formula(content, version=args.version, url=args.url, sha256=args.sha256)
         elif args.kind == "git-formula":
             tag = args.tag or f"v{normalize_version(args.version)}"
             if not args.revision:
                 raise TapError("git-formula requires --revision.")
-            updated = update_git_tag_formula(content, version=args.version, tag=tag, revision=args.revision)
+            return update_git_tag_formula(content, version=args.version, tag=tag, revision=args.revision)
         else:
             arm_sha = None
             intel_sha = None
@@ -290,36 +291,38 @@ def main(argv: list[str] | None = None) -> int:
                     if args.single_asset not in sums:
                         raise TapError(f"Asset '{args.single_asset}' not found in {args.checksums}.")
                     single_sha = sums[args.single_asset]
-            updated = update_cask(
+            return update_cask(
                 content,
                 version=args.version,
                 sha256=single_sha,
                 arm_sha256=arm_sha,
                 intel_sha256=intel_sha,
             )
+
+    try:
+        if args.open_pr and not args.dry_run:
+            if not args.tap_repo or not args.name:
+                raise TapError("--open-pr requires --tap-repo and --name.")
+            ver = normalize_version(args.version)
+            url = open_or_reuse_pr(
+                args.tap_repo,
+                branch=f"bump-{args.name}-v{ver}",
+                title=f"{args.name} {ver}",
+                body=f"Bump `{args.name}` to `{ver}`.",
+                target_file=args.file,
+                update=update,
+            )
+            print(url)
+            return 0
+        if not args.file.is_file():
+            raise TapError(f"File not found: {args.file}")
+        updated = update(args.file.read_text(encoding="utf-8"))
     except TapError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
     if args.dry_run:
         sys.stdout.write(updated)
-        return 0
-
-    if args.open_pr:
-        if not args.tap_repo or not args.name:
-            print("error: --open-pr requires --tap-repo and --name.", file=sys.stderr)
-            return 1
-        ver = normalize_version(args.version)
-        branch = f"bump-{args.name}-v{ver}"
-        url = open_or_reuse_pr(
-            args.tap_repo,
-            branch=branch,
-            title=f"{args.name} {ver}",
-            body=f"Bump `{args.name}` to `{ver}`.",
-            target_file=args.file,
-            updated_content=updated,
-        )
-        print(url)
         return 0
 
     args.file.write_text(updated, encoding="utf-8")

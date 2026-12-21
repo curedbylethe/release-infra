@@ -36,10 +36,28 @@ jobs:
       - name: Install pinned release-it
         run: npm ci
 
-      - name: Install git-cliff and GoReleaser
+      - name: Install pinned git-cliff
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: git-cliff@2.14.2,goreleaser@2.20.6,actionlint@1.7.12,shellcheck@0.11.0
+          tool: git-cliff@2.14.2
+
+      - name: Install pinned GoReleaser, actionlint, and ShellCheck binaries
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p release-infra-bin
+          curl --fail --silent --show-error --location --remote-name https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Linux_x86_64.tar.gz
+          curl --fail --silent --show-error --location --remote-name https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --remote-name https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          sha256sum --check <<'EOF'
+          73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02  goreleaser_Linux_x86_64.tar.gz
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz
+          8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  shellcheck-v0.11.0.linux.x86_64.tar.xz
+          EOF
+          tar -xzf goreleaser_Linux_x86_64.tar.gz -C release-infra-bin goreleaser
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz -C release-infra-bin actionlint
+          tar -xJf shellcheck-v0.11.0.linux.x86_64.tar.xz -C release-infra-bin --strip-components=1 shellcheck-v0.11.0/shellcheck
+          echo "$RUNNER_TEMP/release-infra-bin" >> "$GITHUB_PATH"
 
       - name: Run verification gate
         run: ./scripts/verify.sh

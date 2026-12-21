@@ -39,8 +39,8 @@ Duplicate version headings fail closed. `scripts/release_infra/extract_notes.py`
    - `examples/swift-macos/` — Swift/macOS `.app` bundle + signing/notarization + GoReleaser prebuilt publishing.
    - `examples/node-package/` — Node.js build/`npm pack` + GoReleaser prebuilt publishing + OIDC npm publish.
 2. Add `.github/workflows/release.yml` modeled on the matching example `release.yml` or [`templates/onboarding/release-caller.yml`](../templates/onboarding/release-caller.yml).
-3. For protected branches, add `.github/workflows/release-prep.yml` modeled on [`templates/onboarding/release-prep-caller.yml`](../templates/onboarding/release-prep-caller.yml).
-4. Replace the pinned `curedbylethe/release-infra` commit SHA in all caller workflows with the release commit SHA you want to track.
+3. For protected branches, add `.github/workflows/release-prep.yml` modeled on [`templates/onboarding/release-prep-caller.yml`](../templates/onboarding/release-prep-caller.yml). Set the scoped `RELEASE_TOKEN` described in [Security and operations](security-and-operations.md#avoiding-the-github_token-anti-recursion-trap) so the tag push runs the selected `release.yml`.
+4. To upgrade the supplied `curedbylethe/release-infra` pin, update both the reusable workflow reference and its `release_infra_ref` input to the same commit SHA.
 
 ## 4. Configure repository secrets and tap settings
 

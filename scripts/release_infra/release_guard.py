@@ -35,7 +35,7 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 
 
 def validate_tag_syntax(tag: str) -> str:
-    if not TAG_RE.match(tag):
+    if not TAG_RE.fullmatch(tag):
         raise GuardError(f"Invalid release tag '{tag}'; expected vX.Y.Z or vX.Y.Z-prerelease.")
     return tag.removeprefix("v")
 

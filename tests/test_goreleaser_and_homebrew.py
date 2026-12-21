@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -309,7 +310,7 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
                 branch="bump-demo-v1.1.0",
                 title="demo 1.1.0",
                 target_file=formula,
-                updated_content='version "1.1.0"\n',
+                update=lambda _: 'version "1.1.0"\n',
             )
             self.assertTrue(first)
             head_first = _git(tap, "rev-parse", "HEAD")
@@ -320,7 +321,7 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
                 branch="bump-demo-v1.1.0",
                 title="demo 1.1.0",
                 target_file=formula,
-                updated_content='version "1.1.0"\n',
+                update=lambda _: 'version "1.1.0"\n',
             )
             self.assertFalse(second)
             self.assertEqual(_git(tap, "rev-parse", "HEAD"), head_first)
@@ -332,10 +333,41 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
                 branch="bump-demo-v1.1.0",
                 title="demo 1.1.0",
                 target_file=formula,
-                updated_content='version "1.1.0"\n# updated\n',
+                update=lambda _: 'version "1.1.0"\n# updated\n',
             )
             self.assertTrue(third)
             self.assertIn("# updated", formula.read_text(encoding="utf-8"))
+
+            formula.write_text(
+                '  url "https://example.com/old.tar.gz"\n  sha256 "' + "a" * 64 + '"\n# reviewer edit\n',
+                encoding="utf-8",
+            )
+            _git(tap, "add", ".")
+            _git(tap, "commit", "-m", "preserve reviewer edit")
+            _git(tap, "push", "origin", "bump-demo-v1.1.0")
+            _git(tap, "checkout", "main")
+            formula.write_text(
+                '  url "https://example.com/old.tar.gz"\n  sha256 "' + "a" * 64 + '"\n',
+                encoding="utf-8",
+            )
+            _git(tap, "add", ".")
+            _git(tap, "commit", "-m", "default formula")
+            real_run = subprocess.run
+
+            def stub_gh(cmd, **kwargs):
+                if cmd[0] == "gh":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="https://example.com/pull/1")
+                return real_run(cmd, **kwargs)
+
+            with mock.patch.object(homebrew_tap.subprocess, "run", side_effect=stub_gh):
+                result = homebrew_tap.main([
+                    "tarball-formula", "--file", str(formula), "--version", "1.1.0",
+                    "--url", "https://example.com/new.tar.gz", "--sha256", "b" * 64,
+                    "--open-pr", "--tap-repo", str(tap), "--name", "demo",
+                ])
+            self.assertEqual(result, 0)
+            self.assertIn("# reviewer edit", formula.read_text(encoding="utf-8"))
+            self.assertIn("new.tar.gz", formula.read_text(encoding="utf-8"))
 
             # Relative paths (matching reusable-distribute-homebrew.yml) must succeed.
             orig_cwd = Path.cwd()
@@ -346,7 +378,7 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
                     branch="bump-demo-v1.1.0",
                     title="demo 1.1.0",
                     target_file=Path("tap/Formula/demo.rb"),
-                    updated_content='version "1.1.0"\n# rel\n',
+                    update=lambda _: 'version "1.1.0"\n# rel\n',
                 )
             finally:
                 os.chdir(orig_cwd)

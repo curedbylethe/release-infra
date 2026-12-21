@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,8 @@ class TestReleaseCLI(unittest.TestCase):
         self.assertEqual(cli.resolve_next_version("1.2.3", "2.0.0-rc.1"), "2.0.0-rc.1")
         with self.assertRaises(cli.ReleaseCLIError):
             cli.resolve_next_version("1.2.3", "not-a-version")
+        with self.assertRaises(cli.ReleaseCLIError):
+            cli.resolve_next_version("1.2.3", "2.0.0+build.2")
 
     def test_preview_and_dry_run_do_not_mutate_repo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -151,7 +154,6 @@ class TestReleaseCLI(unittest.TestCase):
                     "--pr-fixture",
                     str(fixture),
                     "--dry-run",
-                    "--no-fetch",
                     "--timestamp",
                     "1796126400",
                 ],
@@ -163,6 +165,69 @@ class TestReleaseCLI(unittest.TestCase):
             self.assertEqual(_git(repo, "rev-parse", "HEAD"), before_head)
             self.assertEqual(_git(repo, "tag", "--list"), before_tags)
             self.assertEqual(_git(repo, "status", "--porcelain"), "")
+
+    def test_default_dry_run_rejects_missing_remote_tag_without_fetching(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, origin, fixture = _make_repo_with_origin(Path(td))
+            _git(origin, "tag", "v0.1.5", "main")
+            before_refs = _git(repo, "show-ref")
+            dry = subprocess.run(
+                [str(BIN_RELEASE), "patch", "--repo", str(repo), "--pr-fixture", str(fixture), "--dry-run"],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(_git(repo, "show-ref"), before_refs)
+            self.assertNotEqual(dry.returncode, 0)
+            self.assertIn("fetch", dry.stderr.lower())
+
+    def test_post_merge_tag_targets_merge_commit_and_checks_retries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo, origin, _ = _make_repo_with_origin(root)
+            merge_sha = _git(repo, "rev-parse", "HEAD")
+            _git(repo, "commit", "--allow-empty", "-m", "unrelated later commit")
+            _git(repo, "push", "origin", "main")
+            later_sha = _git(repo, "rev-parse", "HEAD")
+            workflow = ROOT / ".github/workflows/reusable-tag-release.yml"
+            script = textwrap.dedent(workflow.read_text().split("        run: |\n", 1)[1])
+            env = dict(os.environ, TAG="v0.1.1", DEFAULT_BRANCH="main", RELEASE_COMMIT=merge_sha,
+                       GITHUB_OUTPUT=str(root / "output"))
+
+            def run_tag_step(**overrides):
+                return subprocess.run(
+                    ["bash", "-c", "python3() { :; }\n" + script],
+                    cwd=root, env={**env, **overrides}, text=True, capture_output=True,
+                )
+
+            missing_token = run_tag_step(REQUIRE_RELEASE_TOKEN="true", RELEASE_TOKEN="")
+            self.assertNotEqual(missing_token.returncode, 0)
+            self.assertIn("RELEASE_TOKEN is required", missing_token.stderr)
+            first = run_tag_step()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(_git(origin, "rev-parse", "v0.1.1^{commit}"), merge_sha)
+            retry = run_tag_step()
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            wrong = run_tag_step(RELEASE_COMMIT=later_sha)
+            self.assertNotEqual(wrong.returncode, 0)
+            _git(repo, "checkout", "--detach")
+            _git(repo, "commit", "--allow-empty", "-m", "off main")
+            off_main = run_tag_step(TAG="v0.1.2", RELEASE_COMMIT=_git(repo, "rev-parse", "HEAD"))
+            self.assertNotEqual(off_main.returncode, 0)
+            self.assertEqual(_git(origin, "tag", "--list", "v0.1.2"), "")
+
+    def test_direct_push_rejection_leaves_remote_tag_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, origin, fixture = _make_repo_with_origin(Path(td))
+            other = Path(td) / "other"
+            _git(repo, "clone", str(origin), str(other))
+            _git(other, "commit", "--allow-empty", "-m", "concurrent update")
+            _git(other, "push", "origin", "main")
+            result = subprocess.run(
+                [str(BIN_RELEASE), "patch", "--repo", str(repo), "--pr-fixture", str(fixture), "--no-fetch"],
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(_git(repo, "tag", "--list", "v0.1.1"), "v0.1.1")
+            self.assertEqual(_git(origin, "tag", "--list", "v0.1.1"), "")
 
     def test_direct_mode_runs_real_release_it_and_updates_all_version_files(self) -> None:
         with tempfile.TemporaryDirectory() as td:

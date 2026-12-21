@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 VERSION_HEADING_RE = re.compile(r"^##\s+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s|$)", re.MULTILINE)
-UNRELEASED_HEADING_RE = re.compile(r"^##\s+\[Unreleased\]\s*$", re.MULTILINE | re.IGNORECASE)
+UNRELEASED_HEADING_RE = re.compile(r"^##[ \t]+\[Unreleased\][ \t]*(?=\r?$)", re.MULTILINE | re.IGNORECASE)
 ANY_H2_RE = re.compile(r"^##\s+", re.MULTILINE)
 DEFAULT_HEADER = """# Changelog
 
@@ -54,7 +54,10 @@ def splice_changelog(
     if unreleased_policy not in {"fail", "keep", "absorb"}:
         raise SpliceError(f"Unknown unreleased_policy: {unreleased_policy}")
     target = normalize_version(version)
-    clean_section = section.strip() + "\n"
+    first_newline = existing.find("\n")
+    newline = "\r\n" if first_newline > 0 and existing[first_newline - 1] == "\r" else "\n"
+    blank_line = newline * 2
+    clean_section = newline.join(section.strip().splitlines()) + newline
     if not clean_section.startswith("## "):
         raise SpliceError("Rendered section must start with a level-2 Markdown heading ('## ').")
 
@@ -66,7 +69,7 @@ def splice_changelog(
 
     bounds = _unreleased_bounds(existing)
     if bounds is not None:
-        heading_start, body_start, body_end = bounds
+        _, body_start, body_end = bounds
         unreleased_body = existing[body_start:body_end].strip()
         prefix = existing[:body_start]
         suffix = existing[body_end:]
@@ -78,25 +81,22 @@ def splice_changelog(
                     "Pass --keep-unreleased or --absorb-unreleased explicitly."
                 )
             if unreleased_policy == "keep":
-                rebuilt_prefix = prefix + "\n\n" + unreleased_body + "\n\n"
-                return rebuilt_prefix + clean_section + ("\n" + suffix.lstrip("\n") if suffix.strip() else suffix)
-            # absorb: fold manual bullets under ### Notes before the next heading
-            merged_section = clean_section.rstrip("\n") + "\n\n### Notes\n\n" + unreleased_body + "\n"
-            return prefix + "\n\n" + merged_section + ("\n" + suffix.lstrip("\n") if suffix.strip() else suffix)
+                return existing[:body_end] + clean_section + (newline + suffix if suffix else "")
+            merged_section = clean_section.rstrip("\r\n") + blank_line + "### Notes" + blank_line + unreleased_body + newline
+            return prefix + blank_line + merged_section + (newline + suffix if suffix else "")
 
-        tail = suffix.lstrip("\n")
-        return prefix + "\n\n" + clean_section + ("\n" + tail if tail else "")
+        return prefix + blank_line + clean_section + (newline + suffix if suffix else "")
 
     first_ver = VERSION_HEADING_RE.search(existing)
     if first_ver is not None:
         at = first_ver.start()
         head = existing[:at]
         tail = existing[at:]
-        sep = "" if head.endswith("\n\n") else ("\n" if head.endswith("\n") else "\n\n")
-        return head + sep + clean_section + "\n" + tail
+        sep = "" if head.endswith(blank_line) else (newline if head.endswith("\n") else blank_line)
+        return head + sep + clean_section + newline + tail
 
     # No [Unreleased] and no version headings: append after existing header/intro.
-    sep = "" if existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+    sep = "" if existing.endswith(blank_line) else (newline if existing.endswith("\n") else blank_line)
     return existing + sep + clean_section
 
 
@@ -111,14 +111,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     policy = "keep" if args.keep_unreleased else ("absorb" if args.absorb_unreleased else "fail")
-    existing = args.changelog.read_text(encoding="utf-8") if args.changelog.exists() else ""
+    existing = args.changelog.read_bytes().decode("utf-8") if args.changelog.exists() else ""
     section = args.section.read_text(encoding="utf-8")
     try:
         updated = splice_changelog(existing, section, args.version, unreleased_policy=policy)
     except SpliceError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    args.changelog.write_text(updated, encoding="utf-8")
+    args.changelog.write_bytes(updated.encode("utf-8"))
     return 0
 
 
