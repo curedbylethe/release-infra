@@ -1,0 +1,76 @@
+# Security and operations
+
+This guide covers protected branches, permissions, credentials, concurrency, duplicate-release prevention, and recovery runbooks.
+
+## Protected branch modes
+
+| Mode | Behavior | Recommended for |
+| :--- | :------- | :-------------- |
+| `pr` (default) | Creates `release/vX.Y.Z`, bumps version files, splices `CHANGELOG.md`, commits without tagging, pushes branch, and opens a release PR. Merging triggers `reusable-tag-release.yml`. | Protected `main` branches |
+| `direct` | Bumps version files, splices `CHANGELOG.md`, commits, creates annotated tag `vX.Y.Z`, and pushes both directly. | Unprotected repositories |
+
+Both modes fail if the working tree is dirty, if the requested tag already exists locally or on `origin`, or if local `HEAD` does not match `origin/<default_branch>` (unless `--no-fetch` is explicitly passed for offline testing).
+
+### Avoiding the `GITHUB_TOKEN` anti-recursion trap
+
+GitHub Actions does not trigger `on: push: tags` workflows for tags pushed using the default `GITHUB_TOKEN`. `release-infra` supports two safe patterns:
+
+1. **Direct workflow chaining (recommended):** Use [`templates/onboarding/release-prep-caller.yml`](../templates/onboarding/release-prep-caller.yml), which chains `reusable-publish-goreleaser.yml` directly onto `reusable-tag-release.yml` outputs (`needs.tag.outputs.tag`). This works even with `GITHUB_TOKEN`.
+2. **Scoped `RELEASE_TOKEN`:** Provide a fine-grained PAT or GitHub App token with `Contents: write` and `Pull requests: write` so tag pushes trigger `on: push: tags` workflows directly.
+
+## Permissions and credential matrix
+
+Every workflow sets top-level `permissions: contents: read`, uses `persist-credentials: false` on read-only checkouts, and elevates permissions only on the specific job that requires them.
+
+| Workflow | Job permissions | Optional or required secrets |
+| :------- | :-------------- | :--------------------------- |
+| `reusable-prepare-release.yml` | `contents: write`, `pull-requests: write` | `RELEASE_TOKEN` (optional, falls back to `github.token`) |
+| `reusable-tag-release.yml` | `contents: write` | `RELEASE_TOKEN` (optional, falls back to `github.token`) |
+| `reusable-build-go.yml` | `contents: read` | None |
+| `reusable-build-rust.yml` | `contents: read` | `BUILD_SECRET_1`, `BUILD_SECRET_2` (optional) |
+| `reusable-build-swift.yml` | `contents: read` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` (optional; keychain deleted in `always()` step) |
+| `reusable-build-node.yml` | `contents: read` | None |
+| `reusable-publish-goreleaser.yml` | `contents: write`, `id-token: write`, `attestations: write` | `HOMEBREW_TAP_TOKEN` (only when GoReleaser `homebrew_casks` pushes directly) |
+| `reusable-distribute-homebrew.yml` | `contents: read` | `TAP_APP_ID` + `TAP_APP_PRIVATE_KEY` (preferred short-lived token) or `HOMEBREW_TAP_TOKEN` (fine-grained PAT scoped to tap repo: `Contents: write`, `Pull requests: write`) |
+| `reusable-distribute-npm.yml` | `contents: read`, `id-token: write` | None with OIDC trusted publishing (`use_oidc: true`), or `NPM_TOKEN` when `use_oidc: false` |
+
+If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-distribute-homebrew.yml` skips tap PR creation with a diagnostic message instead of failing the published release.
+
+## Concurrency and duplicate-release prevention
+
+- Prepare and tag workflows serialize per repository (`cancel-in-progress: false`).
+- Publish workflows serialize per repository and tag (`cancel-in-progress: false`).
+- Homebrew updates serialize per tap repository and package (`cancel-in-progress: false`).
+- `scripts/release_infra/release_guard.py` queries the GitHub Releases API before GoReleaser runs:
+  - HTTP `404` (`absent`): safe to proceed.
+  - Existing draft release (`draft`): safe to retry; GoReleaser runs with `replace_existing_draft: true` and `replace_existing_artifacts: true`.
+  - Existing published release (`draft: false`): fails closed to prevent overwriting immutable release assets.
+  - Any HTTP error or unreachable API: fails closed.
+
+## Partial failure recovery runbooks
+
+### Release PR merged, tag missing or publish failed
+
+1. Inspect the failed workflow run logs.
+2. If the tag exists on `origin` and no published GitHub Release exists yet, re-run the release workflow via `workflow_dispatch` with `tag: vX.Y.Z` (or re-run failed jobs in GitHub Actions).
+3. If the tag was created on a draft release, retrying `reusable-publish-goreleaser.yml` safely replaces the draft assets and checksums.
+4. For `git-formula` Homebrew retries, `reusable-distribute-homebrew.yml` resolves the dereferenced commit SHA of `refs/tags/${TAG}` via `git ls-remote`, never `github.sha`, so retrying an older tag records the correct revision.
+
+### GitHub Release published, Homebrew tap PR failed
+
+1. Do not delete or recreate the published GitHub Release.
+2. Fix the tap credential or formula error.
+3. Re-run only the `homebrew` job in GitHub Actions. `homebrew_tap.py` fetches and checks out any existing `bump-<name>-v<version>` branch before writing the updated file and reuses any existing open PR.
+
+### GitHub Release published, npm publish failed
+
+1. Verify the packed tarball version matches the release tag.
+2. Re-run only the `npm` job. If the version already exists on npm, bump a new explicit patch version rather than overwriting a published release.
+
+## Pinning policy
+
+- Pin every third-party GitHub Action in `.github/workflows/*.yml`, `templates/`, and `examples/` to a full 40-hex commit SHA with a `# vX.Y.Z` comment.
+- Pin downstream caller references (`uses: curedbylethe/release-infra/...` and `release_infra_ref`) to a full 40-hex commit SHA.
+- Pin `release-it` (`21.3.0`) and `@release-it/bumper` (`8.0.1`) to exact versions in `package.json` and `package-lock.json`.
+- Pin `git-cliff` (`2.14.2`) and `goreleaser` (`v2.20.6`) in CI workflows.
+- `tests/test_examples_and_templates.py` enforces full 40-hex SHA pinning and blocks `gh release create` / `gh release edit` across all workflows.
