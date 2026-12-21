@@ -293,6 +293,24 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
         self.assertIn(arm_sha, cout)
         self.assertIn(intel_sha, cout)
 
+    def test_cask_checksums_support_both_key_orders(self) -> None:
+        old = {"arm": "a" * 64, "intel": "b" * 64}
+        new = {"arm": "c" * 64, "intel": "d" * 64}
+        for order, separator in ((("arm", "intel"), ",\n         "), (("intel", "arm"), ", ")):
+            with self.subTest(order=order):
+                declaration = separator.join(f'{arch}: "{old[arch]}"' for arch in order)
+                expected = separator.join(f'{arch}: "{new[arch]}"' for arch in order)
+                # A Ruby hash elsewhere must not be mistaken for the checksum declaration.
+                unrelated = f'  livecheck_values = {{intel: "{old["intel"]}"}}\n'
+                cask = f'  version "1.0.0"\n{unrelated}  sha256 {declaration}\n'
+                for arch in order:
+                    with self.subTest(digest=arch), self.assertRaises(homebrew_tap.TapError):
+                        homebrew_tap.update_cask(cask, version="2.0.0", **{f"{arch}_sha256": new[arch]})
+                self.assertEqual(
+                    homebrew_tap.update_cask(cask, version="2.0.0", arm_sha256=new["arm"], intel_sha256=new["intel"]),
+                    f'  version "2.0.0"\n{unrelated}  sha256 {expected}\n',
+                )
+
     def test_sync_tap_branch_reuses_remote_branch_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

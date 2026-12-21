@@ -8,9 +8,15 @@ import re
 import sys
 from pathlib import Path
 
-VERSION_HEADING_RE = re.compile(r"^##\s+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s|$)", re.MULTILINE)
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
+
+from release_infra.pr_context import _markdown_lines  # noqa: E402
+
+VERSION_HEADING_RE = re.compile(r"^##[ \t]+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s|$)", re.MULTILINE)
 UNRELEASED_HEADING_RE = re.compile(r"^##[ \t]+\[Unreleased\][ \t]*(?=\r?$)", re.MULTILINE | re.IGNORECASE)
-ANY_H2_RE = re.compile(r"^##\s+", re.MULTILINE)
+ANY_H2_RE = re.compile(r"^##[ \t]+", re.MULTILINE)
 DEFAULT_HEADER = """# Changelog
 
 All notable changes to this project will be documented in this file.
@@ -27,11 +33,6 @@ class SpliceError(RuntimeError):
 
 def normalize_version(version: str) -> str:
     return version.strip().removeprefix("v")
-
-
-def find_existing_version(text: str, version: str) -> bool:
-    target = normalize_version(version)
-    return any(m.group(1) == target for m in VERSION_HEADING_RE.finditer(text))
 
 
 def _unreleased_bounds(text: str) -> tuple[int, int, int] | None:
@@ -64,10 +65,16 @@ def splice_changelog(
     if not existing.strip():
         return DEFAULT_HEADER + "\n" + clean_section
 
-    if find_existing_version(existing, target):
+    # Mask fenced lines so heading offsets still index the original text.
+    searchable = "".join(
+        re.sub(r"[^\r\n]", " ", raw) if in_fence else raw
+        for raw, (_, in_fence) in zip(existing.splitlines(keepends=True), _markdown_lines(existing), strict=True)
+    )
+    versions = list(VERSION_HEADING_RE.finditer(searchable))
+    if any(match.group(1) == target for match in versions):
         raise SpliceError(f"Version {target} already exists in CHANGELOG.md.")
 
-    bounds = _unreleased_bounds(existing)
+    bounds = _unreleased_bounds(searchable)
     if bounds is not None:
         _, body_start, body_end = bounds
         unreleased_body = existing[body_start:body_end].strip()
@@ -89,9 +96,8 @@ def splice_changelog(
 
         return prefix + blank_line + clean_section + (newline + suffix if suffix else "")
 
-    first_ver = VERSION_HEADING_RE.search(existing)
-    if first_ver is not None:
-        at = first_ver.start()
+    if versions:
+        at = versions[0].start()
         head = existing[:at]
         tail = existing[at:]
         sep = "" if head.endswith(blank_line) else (newline if head.endswith("\n") else blank_line)

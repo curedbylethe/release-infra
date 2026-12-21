@@ -28,6 +28,8 @@ Optionally copy [`templates/onboarding/.release-it.json`](../templates/onboardin
 | Unbracketed `## X.Y.Z - YYYY-MM-DD` headings | Preserves all older headings verbatim and inserts new section above them. |
 | Missing or empty file | Initializes Keep a Changelog header + `## [Unreleased]` + first release section and stages `CHANGELOG.md` automatically. |
 
+Release preparation ignores headings inside fenced code blocks when it locates release sections and checks for duplicate versions.
+
 Duplicate version headings fail closed. `scripts/release_infra/extract_notes.py` accepts both bracketed (`## [1.2.3]`) and unbracketed (`## 1.2.3`) headings and appends any referenced link definitions when passing notes to GoReleaser `--release-notes`.
 
 ## 3. Add `.goreleaser.yaml` and caller workflows

@@ -407,6 +407,26 @@ class TestChangelogEngine(unittest.TestCase):
             self.assertIn(b"## [1.0.0]\r\n\r\n- old  \r\n", changelog.read_bytes())
             self.assertIn(b"## [1.1.0]\r\n\r\n- new\r\n", changelog.read_bytes())
 
+    def test_splice_uses_only_headings_outside_fences(self) -> None:
+        for newline in ("\n", "\r\n"):
+            for unreleased, example_version in ((True, "0.1.0"), (False, "1.0.0")):
+                with self.subTest(newline=newline, unreleased=unreleased):
+                    prefix = ["# Changelog", ""]
+                    if unreleased:
+                        prefix.extend(["## [Unreleased]", ""])
+                    prefix.extend(["~~~~markdown", f"## [{example_version}]", "~~~~", "", ""])
+                    head = newline.join(prefix)
+                    history = newline.join(("## [0.9.0]", "", "- Old  ", ""))
+                    section = "## [1.0.0]\n\n- Release"
+                    result = changelog_splice.splice_changelog(
+                        head + history, section, "1.0.0", unreleased_policy="keep",
+                    )
+                    self.assertTrue(result.startswith(head + "## [1.0.0]" + newline))
+                    self.assertTrue(result.endswith(history))
+                    self.assertEqual(extract_notes.extract_release_notes(result, "1.0.0"), "- Release\n")
+                    with self.assertRaisesRegex(changelog_splice.SpliceError, "already exists"):
+                        changelog_splice.splice_changelog(result, section, "1.0.0")
+
     def test_keep_unreleased_without_final_newline(self) -> None:
         for newline in ("\n", "\r\n"):
             with self.subTest(newline=newline):
