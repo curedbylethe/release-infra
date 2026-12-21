@@ -11,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -250,6 +251,36 @@ class TestChangelogEngine(unittest.TestCase):
         with self.assertRaises(pr_context.ChangelogError):
             pr_context.build_context(commits=commits, pr_map=pr_map, version="1.0.0")
 
+        pr = pr_map["a" * 40][0]
+        pr["title"] = "Remove old flag"
+        pr["labels"].append("Incompatible")
+        with self.assertRaisesRegex(pr_context.ChangelogError, "both changelog exclusion and breaking"):
+            pr_context.build_context(
+                commits=commits, pr_map=pr_map, version="1.0.0",
+                label_map={"incompatible": "Breaking Changes"},
+            )
+
+        pr["body"] = "~~~text\nBREAKING CHANGE: sample only\n~~~\n"
+        entries, _ = pr_context.build_context(commits=commits, pr_map=pr_map, version="1.0.0")
+        self.assertEqual(entries[0]["commits"], [])
+        pr["body"] += "BREAKING CHANGE: remove old flag\n"
+        with self.assertRaisesRegex(pr_context.ChangelogError, "both changelog exclusion and breaking"):
+            pr_context.build_context(commits=commits, pr_map=pr_map, version="1.0.0")
+
+    def test_graphql_requires_commit_and_pr_nodes(self) -> None:
+        sha = "a" * 40
+        with patch.object(pr_context.urllib.request, "urlopen") as urlopen:
+            response = urlopen.return_value.__enter__.return_value
+            for node in (None, {}, {"associatedPullRequests": {}}, {"associatedPullRequests": {"nodes": {}}}):
+                with self.subTest(node=node):
+                    response.read.return_value = json.dumps({"data": {"repository": {"c0": node}}}).encode()
+                    with self.assertRaises(pr_context.ChangelogError):
+                        pr_context.fetch_github_prs_for_commits("example/demo", [sha], token="test")
+
+            node = {"associatedPullRequests": {"nodes": []}}
+            response.read.return_value = json.dumps({"data": {"repository": {"c0": node}}}).encode()
+            self.assertEqual(pr_context.fetch_github_prs_for_commits("example/demo", [sha], token="test"), {sha: []})
+
     def test_api_failure_fails_closed_and_offline_fallback_warns(self) -> None:
         class FailHandler(http.server.BaseHTTPRequestHandler):
             status_code = 500
@@ -375,6 +406,23 @@ class TestChangelogEngine(unittest.TestCase):
             self.assertEqual(changelog_splice.main([str(changelog), str(section), "--version", "1.1.0"]), 0)
             self.assertIn(b"## [1.0.0]\r\n\r\n- old  \r\n", changelog.read_bytes())
             self.assertIn(b"## [1.1.0]\r\n\r\n- new\r\n", changelog.read_bytes())
+
+    def test_keep_unreleased_without_final_newline(self) -> None:
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                original = newline.join(("## [Unreleased]", "", "- Manual"))
+                result = changelog_splice.splice_changelog(
+                    original, "## [1.0.0]\n\n- Release", "1.0.0", unreleased_policy="keep",
+                )
+                self.assertTrue(result.startswith(original + newline * 2 + "## [1.0.0]"))
+                self.assertEqual(extract_notes.extract_release_notes(result, "1.0.0"), "- Release\n")
+
+    def test_extract_notes_ignores_fenced_version_headings(self) -> None:
+        example = "````markdown\n```\n## [0.1.0]\n[example]: https://example.com\n````\n"
+        changelog = "## [1.0.0]\n" + example + "- Final bullet\n## [0.9.0]\n- Old\n"
+        self.assertEqual(extract_notes.extract_release_notes(changelog, "1.0.0"), example + "- Final bullet\n")
+        with self.assertRaises(extract_notes.ExtractError):
+            extract_notes.extract_release_notes(changelog, "0.1.0")
 
     def test_undated_release_note_keeps_first_line(self) -> None:
         for heading in ("## [1.2.3]", "## 1.2.3"):

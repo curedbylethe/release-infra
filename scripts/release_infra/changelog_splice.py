@@ -81,7 +81,9 @@ def splice_changelog(
                     "Pass --keep-unreleased or --absorb-unreleased explicitly."
                 )
             if unreleased_policy == "keep":
-                return existing[:body_end] + clean_section + (newline + suffix if suffix else "")
+                kept = existing[:body_end]
+                separator = "" if kept.endswith("\n") else blank_line
+                return kept + separator + clean_section + (newline + suffix if suffix else "")
             merged_section = clean_section.rstrip("\r\n") + blank_line + "### Notes" + blank_line + unreleased_body + newline
             return prefix + blank_line + merged_section + (newline + suffix if suffix else "")
 

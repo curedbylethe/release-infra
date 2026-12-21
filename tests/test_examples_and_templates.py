@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,6 +24,42 @@ FORBIDDEN_RELEASE_CMD_RE = re.compile(r"\bgh\s+release\s+(create|edit)\b")
 
 
 class TestExamplesAndTemplates(unittest.TestCase):
+    def test_publish_finalization_retries_independently(self) -> None:
+        workflow = (ROOT / ".github/workflows/reusable-publish-goreleaser.yml").read_text()
+        publish, finalize = workflow.split("\n  finalize:\n")
+        self.assertIn("uses: goreleaser/goreleaser-action@", publish)
+        self.assertNotIn("actions/attest@", publish)
+        self.assertNotIn("actions/upload-artifact@", publish)
+        self.assertIn("needs: publish", finalize)
+        self.assertIn("gh release download", finalize)
+        self.assertLess(finalize.index("gh release download"), finalize.index("actions/attest@"))
+        self.assertLess(finalize.index("actions/attest@"), finalize.index("actions/upload-artifact@"))
+        self.assertIn("overwrite: true", finalize)
+        self.assertNotIn("goreleaser/goreleaser-action@", finalize)
+        self.assertIn("jobs.finalize.outputs.checksums_artifact", workflow)
+
+    def test_node_artifact_excludes_existing_build_outputs(self) -> None:
+        workflow = (ROOT / ".github/workflows/reusable-build-node.yml").read_text()
+        pack = re.search(r"      - name: Pack npm tarball[^\n]*\n        run: \|\n((?:          [^\n]*\n)+)", workflow)
+        upload_path = re.search(r"^          path: (.+)$", workflow, re.MULTILINE)
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            (repo / "dist").mkdir(parents=True)
+            runner_temp = Path(td) / "runner"
+            runner_temp.mkdir()
+            (repo / "package.json").write_text(json.dumps({
+                "name": "release-infra-pack-test", "version": "1.0.0", "files": ["dist/index.js"],
+            }))
+            (repo / "dist/index.js").touch()
+            (repo / "dist/index.js.map").touch()
+            subprocess.run(
+                ["sh", "-ec", pack.group(1)], cwd=repo,
+                env={**os.environ, "RUNNER_TEMP": str(runner_temp), "npm_config_cache": str(runner_temp / "npm-cache")},
+                check=True, capture_output=True, text=True,
+            )
+            glob = upload_path.group(1).replace("${{ runner.temp }}", "../runner")
+            self.assertEqual([path.name for path in repo.glob(glob)], ["release-infra-pack-test-1.0.0.tgz"])
+
     def test_all_goreleaser_configs_pass_check_without_deprecated_or_pro_keys(self) -> None:
         gl = shutil.which("goreleaser")
         if not gl:

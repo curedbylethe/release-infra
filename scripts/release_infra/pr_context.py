@@ -274,11 +274,13 @@ def fetch_github_prs_for_commits(
             raise ChangelogError(f"GitHub API request exhausted retries: {last_error}")
 
         for idx, sha in enumerate(batch):
-            node = response_data.get(f"c{idx}") or {}
-            assoc = node.get("associatedPullRequests") or {}
+            node = response_data.get(f"c{idx}")
+            assoc = node.get("associatedPullRequests") if isinstance(node, dict) else None
+            pr_nodes = assoc.get("nodes") if isinstance(assoc, dict) else None
+            if not isinstance(pr_nodes, list):
+                raise ChangelogError(f"GitHub GraphQL response is missing PR association data for commit {sha[:7]}.")
             if (assoc.get("pageInfo") or {}).get("hasNextPage"):
                 raise ChangelogError(f"Commit {sha[:7]} has more than 10 associated PRs; refusing to truncate.")
-            pr_nodes = assoc.get("nodes") or []
             for pr in pr_nodes:
                 if pr and ((pr.get("labels") or {}).get("pageInfo") or {}).get("hasNextPage"):
                     raise ChangelogError(f"PR #{pr.get('number')} has more than 30 labels; refusing to truncate.")
@@ -417,7 +419,9 @@ def _extract_breaking_text(body: str, sections: dict[str, str]) -> str:
             cleaned = _clean_text(sections[key])
             if cleaned:
                 return cleaned
-    for line in HTML_COMMENT_RE.sub("", body or "").splitlines():
+    for line, in_fence in _markdown_lines(HTML_COMMENT_RE.sub("", body or "")):
+        if in_fence:
+            continue
         m = re.match(r"^BREAKING[ -]CHANGE:\s*(.+)$", line.strip())
         if m:
             cleaned = _clean_text(m.group(1))
@@ -479,6 +483,7 @@ def build_context(
         if group not in GROUP_ORDER:
             raise ChangelogError(f"Unsupported changelog group {group!r} for label {label!r}.")
     breaking_set = {lb.lower() for lb in breaking_labels}
+    breaking_set.update(label for label, group in effective_labels.items() if group == "Breaking Changes")
     skip_set = {lb.lower() for lb in skip_labels}
     bot_set = {b.lower() for b in bot_logins}
     release_re = re.compile(release_commit_re)

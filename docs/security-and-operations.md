@@ -55,10 +55,16 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 3. If the tag was created on a draft release, retrying `reusable-publish-goreleaser.yml` safely replaces the draft assets and checksums.
 4. For `git-formula` Homebrew retries, `reusable-distribute-homebrew.yml` resolves the dereferenced commit SHA of `refs/tags/${TAG}` via `git ls-remote`, never `github.sha`, so retrying an older tag records the correct revision.
 
+### GitHub Release published, finalization failed
+
+1. Confirm that the published release includes `SHA256SUMS`.
+2. Fix the cause of the checksum download, attestation, or artifact upload failure.
+3. Select **Re-run failed jobs** in the original workflow run. The `finalize` job downloads the published checksums and uploads the checksums artifact after any required attestation. Distribution jobs can then run. GitHub Actions reuses the successful publish job.
+
 ### GitHub Release published, Homebrew tap PR failed
 
 1. Do not delete or recreate the published GitHub Release.
-2. Fix the tap credential or formula error.
+2. Fix the tap credential or formula error. A cask with architecture-specific checksums needs a digest for each declared architecture.
 3. Re-run only the `homebrew` job in GitHub Actions. `homebrew_tap.py` fetches and checks out any existing `bump-<name>-v<version>` branch before writing the updated file and reuses any existing open PR.
 
 ### GitHub Release published, npm publish failed
