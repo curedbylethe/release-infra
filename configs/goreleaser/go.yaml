@@ -1,0 +1,48 @@
+# Base GoReleaser v2 OSS configuration for standard Go CLI repositories.
+# Keep changelog.disable set to false so --release-notes is honored.
+version: 2
+
+builds:
+  - id: default
+    main: .
+    binary: "{{ .ProjectName }}"
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }} -X main.commit={{ .FullCommit }} -X main.buildDate={{ .Date }}
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true

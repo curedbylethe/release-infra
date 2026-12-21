@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Integration tests for GoReleaser OSS configs, release_guard, and homebrew_tap."""
+
+from __future__ import annotations
+
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from release_infra import homebrew_tap, release_guard  # noqa: E402
+
+GO_CFG = ROOT / "configs" / "goreleaser" / "go.yaml"
+PREBUILT_CFG = ROOT / "configs" / "goreleaser" / "prebuilt-publish.yaml"
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = os.environ.copy()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Test User",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test User",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+    )
+    return subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=True, env=env).stdout.strip()
+
+
+def _goreleaser_bin() -> str:
+    found = shutil.which("goreleaser")
+    if not found:
+        raise RuntimeError("goreleaser binary is required on PATH for Stage 03 integration tests.")
+    return found
+
+
+class TestGoReleaserAndHomebrew(unittest.TestCase):
+    def test_goreleaser_check_and_snapshot_runs(self) -> None:
+        gl = _goreleaser_bin()
+
+        for cfg in (GO_CFG, PREBUILT_CFG):
+            res = subprocess.run([gl, "check", "-f", str(cfg)], text=True, capture_output=True, check=False)
+            self.assertEqual(res.returncode, 0, msg=f"goreleaser check failed for {cfg}: {res.stdout}\n{res.stderr}")
+
+        # 1. Native Go OSS snapshot run with --release-notes
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "remote", "add", "origin", "https://github.com/example/godemo.git")
+            (repo / "go.mod").write_text("module example.com/godemo\n\ngo 1.24\n", encoding="utf-8")
+            (repo / "main.go").write_text('package main\nfunc main() {}\n', encoding="utf-8")
+            (repo / "LICENSE").write_text("MIT\n", encoding="utf-8")
+            (repo / "notes.md").write_text("### Added\n\n- Custom release notes body.\n", encoding="utf-8")
+            cfg = GO_CFG.read_text(encoding="utf-8")
+            (repo / ".goreleaser.yaml").write_text(cfg, encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "chore: initial")
+            _git(repo, "tag", "-a", "v0.1.0", "-m", "v0.1.0")
+
+            res = subprocess.run(
+                [gl, "release", "--snapshot", "--clean", "--release-notes", "notes.md"],
+                cwd=str(repo),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"go snapshot failed:\n{res.stdout}\n{res.stderr}")
+            checksums = repo / "dist" / "SHA256SUMS"
+            self.assertTrue(checksums.exists(), "GoReleaser must generate dist/SHA256SUMS")
+            self.assertIn("godemo_", checksums.read_text(encoding="utf-8"))
+            self.assertNotIn("skipping changelog", res.stdout.lower())
+
+        # 2. Prebuilt artifact OSS snapshot run (builds: skip: true + extra_files + --release-notes)
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "remote", "add", "origin", "https://github.com/example/rustdemo.git")
+            stage = repo / "dist-stage"
+            stage.mkdir()
+            artifact = stage / "rustdemo-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+            artifact.write_bytes(b"fake-release-archive")
+            (repo / "notes.md").write_text("### Fixed\n\n- Prebuilt release notes preserved.\n", encoding="utf-8")
+            (repo / ".goreleaser.yaml").write_text(PREBUILT_CFG.read_text(encoding="utf-8"), encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "chore: initial")
+            _git(repo, "tag", "-a", "v0.2.0", "-m", "v0.2.0")
+
+            res = subprocess.run(
+                [gl, "release", "--snapshot", "--clean", "--release-notes", "notes.md"],
+                cwd=str(repo),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"prebuilt snapshot failed:\n{res.stdout}\n{res.stderr}")
+            checksums = repo / "dist" / "SHA256SUMS"
+            self.assertTrue(checksums.exists(), "Prebuilt GoReleaser must generate dist/SHA256SUMS")
+            expected_sha = hashlib.sha256(b"fake-release-archive").hexdigest()
+            self.assertIn(expected_sha, checksums.read_text(encoding="utf-8"))
+            self.assertIn("rustdemo-0.2.0-x86_64-unknown-linux-gnu.tar.gz", checksums.read_text(encoding="utf-8"))
+
+    def test_release_guard_states_and_fail_closed(self) -> None:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            mode = "absent"
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.mode == "absent":
+                    body = b'{"message":"Not Found"}'
+                    code = 404
+                elif self.mode == "draft":
+                    body = b'{"draft":true,"tag_name":"v1.0.0"}'
+                    code = 200
+                elif self.mode == "published":
+                    body = b'{"draft":false,"tag_name":"v1.0.0"}'
+                    code = 200
+                else:
+                    body = b'{"message":"Internal Server Error"}'
+                    code = 500
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            api_base = f"http://127.0.0.1:{server.server_port}"
+            Handler.mode = "absent"
+            self.assertEqual(
+                release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base),
+                "absent",
+            )
+            Handler.mode = "draft"
+            self.assertEqual(
+                release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base),
+                "draft",
+            )
+            Handler.mode = "published"
+            with self.assertRaises(release_guard.GuardError):
+                release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base)
+            Handler.mode = "error"
+            with self.assertRaises(release_guard.GuardError):
+                release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _git(repo, "init", "-b", "main")
+            (repo / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+            (repo / "CHANGELOG.md").write_text("# Changelog\n\n## [1.0.0] - 2026-12-01\n\n- Initial.\n", encoding="utf-8")
+            (repo / ".release-infra.json").write_text(
+                json.dumps({"version_files": [{"path": "VERSION", "type": "plain"}]}),
+                encoding="utf-8",
+            )
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "chore: initial")
+            _git(repo, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+            _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+            # Valid preflight
+            notes_out = repo / "extracted.md"
+            info = release_guard.run_preflight(
+                repo=repo,
+                tag="v1.0.0",
+                skip_remote_release_check=True,
+                notes_out=notes_out,
+            )
+            self.assertEqual(info["version"], "1.0.0")
+            self.assertIn("- Initial.", notes_out.read_text(encoding="utf-8"))
+
+            # Tag off origin/main rejected
+            _git(repo, "checkout", "-b", "side")
+            (repo / "side.txt").write_text("s\n", encoding="utf-8")
+            _git(repo, "add", "side.txt")
+            _git(repo, "commit", "-m", "side")
+            _git(repo, "tag", "-a", "v1.0.1", "-m", "v1.0.1")
+            with self.assertRaises(release_guard.GuardError):
+                release_guard.run_preflight(repo=repo, tag="v1.0.1", skip_remote_release_check=True)
+
+            # Version mismatch rejected
+            (repo / "VERSION").write_text("2.0.0\n", encoding="utf-8")
+            with self.assertRaises(release_guard.GuardError):
+                release_guard.run_preflight(repo=repo, tag="v1.0.0", skip_remote_release_check=True)
+
+            # Missing changelog section rejected
+            (repo / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+            (repo / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+            with self.assertRaises(release_guard.GuardError):
+                release_guard.run_preflight(repo=repo, tag="v1.0.0", skip_remote_release_check=True)
+
+    def test_homebrew_tap_updates_and_idempotency(self) -> None:
+        new_sha = "a" * 64
+        arm_sha = "b" * 64
+        intel_sha = "c" * 64
+        rev = "d" * 40
+
+        tarball_formula = (
+            'class Engentic < Formula\n'
+            '  desc "Install shared skills"\n'
+            '  homepage "https://github.com/curedbylethe/Engentic"\n'
+            '  url "https://github.com/curedbylethe/Engentic/archive/refs/tags/v0.7.0.tar.gz"\n'
+            f'  sha256 "{"0" * 64}"\n'
+            '  license "Apache-2.0"\n'
+            '\n'
+            '  bottle do\n'
+            '    root_url "https://github.com/curedbylethe/homebrew-tap/releases/download/engentic-0.7.0"\n'
+            f'    sha256 cellar: :any_skip_relocation, arm64_tahoe: "{"1" * 64}"\n'
+            '  end\n'
+            '\n'
+            '  depends_on "go" => :build\n'
+            'end\n'
+        )
+        out1 = homebrew_tap.update_tarball_formula(
+            tarball_formula,
+            version="v0.8.0",
+            url="https://github.com/curedbylethe/Engentic/archive/refs/tags/v0.8.0.tar.gz",
+            sha256=new_sha,
+        )
+        out2 = homebrew_tap.update_tarball_formula(
+            out1,
+            version="0.8.0",
+            url="https://github.com/curedbylethe/Engentic/archive/refs/tags/v0.8.0.tar.gz",
+            sha256=new_sha,
+        )
+        self.assertEqual(out1, out2)
+        self.assertNotIn("bottle do", out1)
+        self.assertIn(new_sha, out1)
+        self.assertIn("v0.8.0.tar.gz", out1)
+
+        git_formula = (
+            'class Poros < Formula\n'
+            '  url "https://github.com/curedbylethe/poros.git",\n'
+            '      tag:      "v1.0.2",\n'
+            f'      revision: "{"0" * 40}"\n'
+            '\n'
+            '  bottle do\n'
+            f'    sha256 cellar: :any_skip_relocation, arm64_tahoe: "{"2" * 64}"\n'
+            '  end\n'
+            'end\n'
+        )
+        gout = homebrew_tap.update_git_tag_formula(git_formula, version="1.0.3", tag="v1.0.3", revision=rev)
+        self.assertEqual(gout, homebrew_tap.update_git_tag_formula(gout, version="1.0.3", tag="v1.0.3", revision=rev))
+        self.assertNotIn("bottle do", gout)
+        self.assertIn('tag:      "v1.0.3"', gout)
+        self.assertIn(rev, gout)
+
+        cask = (
+            'cask "demo" do\n'
+            '  version "1.0.0"\n'
+            '  on_macos do\n'
+            f'    sha256 arm:   "{"0" * 64}",\n'
+            f'           intel: "{"1" * 64}"\n'
+            '  end\n'
+            'end\n'
+        )
+        cout = homebrew_tap.update_cask(cask, version="1.1.0", arm_sha256=arm_sha, intel_sha256=intel_sha)
+        self.assertEqual(
+            cout,
+            homebrew_tap.update_cask(cout, version="1.1.0", arm_sha256=arm_sha, intel_sha256=intel_sha),
+        )
+        self.assertIn('version "1.1.0"', cout)
+        self.assertIn(arm_sha, cout)
+        self.assertIn(intel_sha, cout)
+
+
+if __name__ == "__main__":
+    unittest.main()
