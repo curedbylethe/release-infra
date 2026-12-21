@@ -64,7 +64,7 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 ### GitHub Release published, Homebrew tap PR failed
 
 1. Do not delete or recreate the published GitHub Release.
-2. Fix the tap credential or formula error. A cask with architecture-specific checksums needs a digest for each declared architecture. The checksum declaration accepts either key order.
+2. Fix the tap credential or formula error. A cask with architecture-specific checksums needs a digest for each declared architecture. The checksum declaration accepts either key order and allows Ruby comments between entries.
 3. Re-run only the `homebrew` job in GitHub Actions. `homebrew_tap.py` fetches and checks out any existing `bump-<name>-v<version>` branch before writing the updated file and reuses any existing open PR.
 
 ### GitHub Release published, npm publish failed

@@ -127,26 +127,34 @@ def update_cask(
     if ver_count != 1:
         raise TapError("Cask missing version line.")
 
-    declaration = re.search(
-        r'^[ \t]*sha256[ \t]+(?:arm|intel):[ \t]*"[^"\r\n]+"'
-        r'(?:,\s*(?:arm|intel):[ \t]*"[^"\r\n]+")*',
-        updated,
-        re.MULTILINE,
-    )
+    declaration = re.search(r'^[ \t]*sha256[ \t]+(?=(?:arm|intel):)', updated, re.MULTILINE)
     if declaration:
-        checksums = declaration.group()
-        for arch, digest in (("arm", arm_sha256), ("intel", intel_sha256)):
-            entry = rf'({arch}:[ \t]*")[^"\r\n]+(")'
+        entry = re.compile(r'(arm|intel):[ \t]*"([^"\r\n]+)"')
+        continuation = re.compile(r'[ \t]*,(?:\s|#[^\r\n]*)*')
+        digests = {"arm": arm_sha256, "intel": intel_sha256}
+        replacements = []
+        offset = declaration.end()
+        while True:
+            match = entry.match(updated, offset)
+            if not match:
+                raise TapError("Cask has an incomplete architecture checksum declaration.")
+            arch = match[1]
+            if arch not in digests:
+                raise TapError(f"Cask has multiple '{arch}:' SHA-256 entries.")
+            digest = digests.pop(arch)
             if not digest:
-                if re.search(entry, checksums):
-                    raise TapError(f"Cask requires --{arch}-sha256.")
-                continue
+                raise TapError(f"Cask requires --{arch}-sha256.")
             if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
                 raise TapError(f"Invalid {arch} SHA-256: '{digest}'")
-            checksums, count = re.subn(entry, lambda m: f"{m[1]}{digest.lower()}{m[2]}", checksums)
-            if count != 1:
-                raise TapError(f"Cask requires exactly one '{arch}:' SHA-256 entry.")
-        updated = updated[:declaration.start()] + checksums + updated[declaration.end():]
+            replacements.append((*match.span(2), digest.lower()))
+            separator = continuation.match(updated, match.end())
+            if not separator:
+                break
+            offset = separator.end()
+        if any(digests.values()):
+            raise TapError("Cask is missing an architecture checksum entry for a supplied digest.")
+        for start, end, digest in reversed(replacements):
+            updated = updated[:start] + digest + updated[end:]
     elif arm_sha256 or intel_sha256:
         raise TapError("Cask missing an architecture checksum declaration.")
     elif sha256:

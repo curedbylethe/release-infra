@@ -296,8 +296,14 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
     def test_cask_checksums_support_both_key_orders(self) -> None:
         old = {"arm": "a" * 64, "intel": "b" * 64}
         new = {"arm": "c" * 64, "intel": "d" * 64}
-        for order, separator in ((("arm", "intel"), ",\n         "), (("intel", "arm"), ", ")):
-            with self.subTest(order=order):
+        cases = (
+            (("arm", "intel"), ",\n         "),
+            (("intel", "arm"), ", "),
+            (("arm", "intel"), ', # example intel: "sample"\n         '),
+            (("intel", "arm"), ", # Intel\r\n         # Apple Silicon follows\r\n         "),
+        )
+        for order, separator in cases:
+            with self.subTest(order=order, separator=separator):
                 declaration = separator.join(f'{arch}: "{old[arch]}"' for arch in order)
                 expected = separator.join(f'{arch}: "{new[arch]}"' for arch in order)
                 # A Ruby hash elsewhere must not be mistaken for the checksum declaration.
@@ -310,6 +316,11 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
                     homebrew_tap.update_cask(cask, version="2.0.0", arm_sha256=new["arm"], intel_sha256=new["intel"]),
                     f'  version "2.0.0"\n{unrelated}  sha256 {expected}\n',
                 )
+
+    def test_cask_rejects_unparsed_checksum_continuation(self) -> None:
+        cask = f'  version "1.0.0"\n  sha256 arm: "{"a" * 64}", # Apple Silicon\n         intel: :no_check\n'
+        with self.assertRaises(homebrew_tap.TapError):
+            homebrew_tap.update_cask(cask, version="2.0.0", arm_sha256="b" * 64)
 
     def test_sync_tap_branch_reuses_remote_branch_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as td:
