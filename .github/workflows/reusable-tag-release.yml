@@ -1,0 +1,92 @@
+name: Reusable Tag Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Exact release tag to create (for example v1.2.3)"
+        required: true
+        type: string
+      default_branch:
+        description: "Default branch that must contain the release commit"
+        required: false
+        default: main
+        type: string
+      release_infra_ref:
+        description: "Pinned commit SHA or tag of curedbylethe/release-infra"
+        required: true
+        type: string
+    outputs:
+      tag:
+        description: "Created or verified release tag"
+        value: ${{ jobs.tag.outputs.tag }}
+      version:
+        description: "Normalized semver version without leading v"
+        value: ${{ jobs.tag.outputs.version }}
+    secrets:
+      RELEASE_TOKEN:
+        description: "Optional PAT or GitHub App token so tag pushes can trigger push workflows; otherwise chain publish directly via outputs"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.create.outputs.tag }}
+      version: ${{ steps.create.outputs.version }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+
+      - name: Checkout release-infra
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: .release-infra-tooling
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Validate release commit and create annotated tag
+        id: create
+        env:
+          TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ inputs.default_branch }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          set -eu
+          python3 .release-infra-tooling/scripts/release_infra/release_guard.py \
+            --repo . \
+            --tag "$TAG" \
+            --branch-ref "origin/${DEFAULT_BRANCH}" \
+            --no-ancestry-check
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists on origin; skipping creation."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "4189824+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+          version="${TAG#v}"
+          {
+            echo "tag=${TAG}"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"

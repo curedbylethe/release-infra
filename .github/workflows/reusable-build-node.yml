@@ -1,0 +1,77 @@
+name: Reusable Build Node.js
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref or tag to build"
+        required: true
+        type: string
+      node_version:
+        description: "Pinned Node.js version"
+        required: false
+        default: "22"
+        type: string
+      test_command:
+        description: "Test command executed before packing"
+        required: false
+        default: "npm test"
+        type: string
+      build_command:
+        description: "Optional build command executed before packing"
+        required: false
+        default: ""
+        type: string
+      artifact_name:
+        description: "Uploaded workflow artifact name"
+        required: false
+        default: release-assets-node
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run build
+        if: inputs.build_command != ''
+        shell: bash
+        run: ${{ inputs.build_command }}
+
+      - name: Run tests
+        shell: bash
+        run: ${{ inputs.test_command }}
+
+      - name: Pack npm tarball into dist
+        run: |
+          set -eu
+          mkdir -p dist
+          npm pack --pack-destination dist
+
+      - name: Upload packed Node.js artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

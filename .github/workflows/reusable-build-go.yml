@@ -1,0 +1,74 @@
+name: Reusable Build Go
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref or tag to build"
+        required: true
+        type: string
+      go_version_file:
+        description: "Path to go.mod or Go version file"
+        required: false
+        default: go.mod
+        type: string
+      test_command:
+        description: "Verification command run before building"
+        required: false
+        default: "go test -race -count=1 ./... && go vet ./..."
+        type: string
+      build_command:
+        description: "Custom build command writing release assets to output_dir"
+        required: true
+        type: string
+      output_dir:
+        description: "Directory holding built release artifacts"
+        required: false
+        default: dist
+        type: string
+      artifact_name:
+        description: "Uploaded workflow artifact name"
+        required: false
+        default: release-assets-go
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.go_version_file }}
+          check-latest: false
+
+      - name: Run tests and vet
+        shell: bash
+        run: ${{ inputs.test_command }}
+
+      - name: Run custom Go build adapter
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.ref }}
+          OUTPUT_DIR: ${{ inputs.output_dir }}
+        run: ${{ inputs.build_command }}
+
+      - name: Upload built Go artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.output_dir }}/*
+          if-no-files-found: error
+          retention-days: 7

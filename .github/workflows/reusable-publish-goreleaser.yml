@@ -1,0 +1,159 @@
+name: Reusable Publish GoReleaser
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to publish (for example v1.2.3)"
+        required: true
+        type: string
+      default_branch:
+        description: "Default branch for tag ancestry verification"
+        required: false
+        default: main
+        type: string
+      release_infra_ref:
+        description: "Pinned commit SHA or tag of curedbylethe/release-infra"
+        required: true
+        type: string
+      goreleaser_config:
+        description: "Path to GoReleaser configuration file in caller repository"
+        required: false
+        default: .goreleaser.yaml
+        type: string
+      artifact_pattern:
+        description: "Optional artifact pattern to download into dist-stage/"
+        required: false
+        default: ""
+        type: string
+      attest:
+        description: "Generate SLSA build provenance attestation for SHA256SUMS"
+        required: false
+        default: true
+        type: boolean
+      environment:
+        description: "Optional GitHub deployment environment name"
+        required: false
+        default: ""
+        type: string
+      go_version_file:
+        description: "Optional go.mod path when GoReleaser compiles Go code natively"
+        required: false
+        default: ""
+        type: string
+    outputs:
+      tag:
+        description: "Published release tag"
+        value: ${{ jobs.publish.outputs.tag }}
+      version:
+        description: "Normalized semver version without leading v"
+        value: ${{ jobs.publish.outputs.version }}
+      checksums_artifact:
+        description: "Uploaded artifact name containing SHA256SUMS"
+        value: ${{ jobs.publish.outputs.checksums_artifact }}
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        description: "Optional token if GoReleaser homebrew_casks pushes directly to a tap repository"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publish-${{ github.repository }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      checksums_artifact: ${{ steps.meta.outputs.checksums_artifact }}
+    steps:
+      - name: Checkout repository at tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout release-infra
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: .release-infra-tooling
+          persist-credentials: false
+
+      - name: Fetch default branch for ancestry check
+        run: git fetch origin "+refs/heads/${{ inputs.default_branch }}:refs/remotes/origin/${{ inputs.default_branch }}"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Go when building natively
+        if: inputs.go_version_file != ''
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.go_version_file }}
+          check-latest: false
+
+      - name: Download staged build artifacts
+        if: inputs.artifact_pattern != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact_pattern }}
+          path: dist-stage
+          merge-multiple: true
+
+      - name: Run release preflight guard and extract CHANGELOG notes
+        id: meta
+        env:
+          TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ inputs.default_branch }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          python3 .release-infra-tooling/scripts/release_infra/release_guard.py \
+            --repo . \
+            --tag "$TAG" \
+            --branch-ref "origin/${DEFAULT_BRANCH}" \
+            --notes-out "$RUNNER_TEMP/release-notes.md"
+          version="${TAG#v}"
+          {
+            echo "tag=${TAG}"
+            echo "version=${version}"
+            echo "checksums_artifact=checksums-${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release via GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: release --clean --config ${{ inputs.goreleaser_config }} --release-notes ${{ runner.temp }}/release-notes.md
+
+      - name: Attest release checksums
+        if: inputs.attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Upload checksums artifact for downstream distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums-${{ inputs.tag }}
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
