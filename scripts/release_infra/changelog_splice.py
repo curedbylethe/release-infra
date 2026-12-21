@@ -68,7 +68,7 @@ def splice_changelog(
     # Mask fenced lines so heading offsets still index the original text.
     searchable = "".join(
         re.sub(r"[^\r\n]", " ", raw) if in_fence else raw
-        for raw, (_, in_fence) in zip(existing.splitlines(keepends=True), _markdown_lines(existing), strict=True)
+        for raw, (_, in_fence) in zip(existing.splitlines(keepends=True), _markdown_lines(existing))
     )
     versions = list(VERSION_HEADING_RE.finditer(searchable))
     if any(match.group(1) == target for match in versions):

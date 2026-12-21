@@ -13,7 +13,7 @@ Centralized, reusable release infrastructure for Go, Rust, Swift/macOS, and Node
 
 ## Prerequisites
 
-- Python 3 (standard library only)
+- Python 3.9+ (standard library only)
 - Node.js 22+ and `npm` (for pinned `release-it@21.3.0` and `@release-it/bumper@8.0.1`)
 - `git-cliff` `2.14.2`
 - `goreleaser` `v2.20.6` (for publishing and config checks)
