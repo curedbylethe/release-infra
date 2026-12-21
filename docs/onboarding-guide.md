@@ -10,7 +10,7 @@ Create `.release-infra.json` at the consumer repository root starting from [`tem
 - List every version file under `version_files`:
   - `{"path": "VERSION", "type": "plain"}`
   - `{"path": "package.json", "type": "json", "key": "version"}`
-  - `{"path": "Cargo.toml", "type": "toml", "section": "workspace.package", "key": "version", "post_update_cmd": ["cargo", "update", "-p", "<crate>", "--precise", "{version}"]}`
+  - `{"path": "Cargo.toml", "type": "toml", "section": "workspace.package", "key": "version", "post_update_cmd": ["cargo", "update", "-p", "<crate>", "--precise", "{version}"], "stage_files": ["Cargo.lock"]}`
   - `{"path": "Info.plist", "type": "plist", "key": "CFBundleShortVersionString"}`
   - `{"path": "path/to/file", "type": "regex", "pattern": "..."}` (must match once with one capture group)
 

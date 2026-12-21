@@ -80,7 +80,7 @@ class TestChangelogEngine(unittest.TestCase):
             rebase_sha_1 = _git(repo, "rev-parse", "HEAD")
             (repo / "c2.txt").write_text("2\n", encoding="utf-8")
             _git(repo, "add", "c2.txt")
-            _git(repo, "commit", "-m", "part 2")
+            _git(repo, "commit", "--author=dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>", "-m", "part 2")
             rebase_sha_2 = _git(repo, "rev-parse", "HEAD")
 
             # 4. Release commit (skipped)
@@ -207,6 +207,7 @@ class TestChangelogEngine(unittest.TestCase):
             self.assertIn("### Fixed", rendered)
             self.assertEqual(rendered.count("#12"), 1)
             self.assertNotIn("dependabot[bot]", rendered)
+            self.assertIn("Fix crash on empty input ([#12](https://github.com/example/demo/pull/12))\n", rendered)
             self.assertNotIn("wip: intermediate", rendered)
             self.assertNotIn("tidy workflow", rendered)
             self.assertIn("### Other Changes", rendered)
@@ -274,7 +275,7 @@ class TestChangelogEngine(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/graphql"
-                with self.assertRaises(pr_context.ChangelogError):
+                with self.assertRaisesRegex(pr_context.ChangelogError, f"HTTP {code}"):
                     pr_context.fetch_github_prs_for_commits(
                         "example/demo",
                         ["a" * 40],
@@ -387,6 +388,13 @@ class TestChangelogEngine(unittest.TestCase):
         empty_cl = "## [1.0.0] - 2026-12-01\n\n## [0.9.0] - 2026-11-01\n\n- ok\n"
         with self.assertRaises(extract_notes.ExtractError):
             extract_notes.extract_release_notes(empty_cl, "1.0.0")
+
+    def test_fenced_code_hash_does_not_truncate_release_notes(self) -> None:
+        body = "## Release notes\nRun check:\n```sh\n# comment inside code\ndemo check\n```\n"
+        sections = pr_context._extract_sections(body)
+        self.assertIn("release notes", sections)
+        self.assertIn("# comment inside code", sections["release notes"])
+        self.assertNotIn("comment inside code", sections)
 
 
 if __name__ == "__main__":

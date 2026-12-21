@@ -45,7 +45,7 @@ Repositories may supply a custom `label_map` object in `.release-infra.json`.
 
 ## Contributor attribution
 
-Entries display `by @<login>` for human PR authors. Bot accounts (`dependabot[bot]`, `renovate[bot]`, `github-actions[bot]`) are omitted from inline attribution by default.
+Entries display `by @<login>` for human PR authors. Bot accounts (`dependabot[bot]`, `renovate[bot]`, `github-actions[bot]`) are omitted from inline PR attribution by default (and `configs/cliff.toml` restricts the Git `author.name` fallback to direct commits without an associated PR).
 
 ## Exclusion rules
 

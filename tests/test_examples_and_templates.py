@@ -56,6 +56,16 @@ class TestExamplesAndTemplates(unittest.TestCase):
             for match in USES_RE.finditer(text):
                 ref = match.group(1)
                 self.assertRegex(ref, SHA_PIN_RE, f"{wf} uses unpinned action reference: {ref}")
+            for line in text.splitlines():
+                if "release_infra_ref:" in line and "${{" not in line:
+                    ref_val = line.split("release_infra_ref:", 1)[1].split("#", 1)[0].strip()
+                    if ref_val:
+                        self.assertRegex(ref_val, r"^[0-9a-f]{40}$", f"{wf} has unpinned release_infra_ref: {ref_val}")
+        for py_file in sorted((ROOT / "scripts").rglob("*.py")):
+            self.assertIsNone(
+                FORBIDDEN_RELEASE_CMD_RE.search(py_file.read_text(encoding="utf-8")),
+                f"{py_file} calls gh release create/edit",
+            )
 
     def test_all_json_templates_and_examples_parse_and_load(self) -> None:
         manifests = sorted(list((ROOT / "templates").rglob(".release-infra.json")) + list((ROOT / "examples").rglob(".release-infra.json")))

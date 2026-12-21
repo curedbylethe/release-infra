@@ -137,6 +137,7 @@ def _write_merged_release_it_config(
     repo: Path,
     manifest: dict[str, Any],
     *,
+    manifest_path: Path,
     version: str,
     section_file: Path,
     mode: str,
@@ -153,10 +154,13 @@ def _write_merged_release_it_config(
             else:
                 config[key] = value
 
-    # Enforce separation-of-concerns invariants regardless of repo overrides.
-    config.setdefault("github", {})["release"] = False
-    config.setdefault("gitlab", {})["release"] = False
-    config.setdefault("npm", {})["publish"] = False
+    # Enforce separation-of-concerns invariants regardless of repo overrides (even if set to false).
+    for section_name in ("github", "gitlab", "npm"):
+        if not isinstance(config.get(section_name), dict):
+            config[section_name] = {}
+    config["github"]["release"] = False
+    config["gitlab"]["release"] = False
+    config["npm"]["publish"] = False
     config["npm"]["ignoreVersion"] = True
 
     tag_prefix = str(manifest.get("tag_prefix", "v"))
@@ -172,7 +176,6 @@ def _write_merged_release_it_config(
     if isinstance(plugins, dict):
         plugins.pop("@release-it/conventional-changelog", None)
 
-    manifest_path = repo / ".release-infra.json"
     changelog_rel = str(manifest.get("changelog", "CHANGELOG.md"))
     policy = str(manifest.get("unreleased_policy", "fail"))
     splice_flag = (
@@ -187,6 +190,9 @@ def _write_merged_release_it_config(
             rel = spec.get("path")
             if rel:
                 staged_paths.append(str(rel))
+            for extra_path in spec.get("stage_files", []) or []:
+                if extra_path:
+                    staged_paths.append(str(extra_path))
         hooks.append(
             " ".join(
                 [
@@ -264,6 +270,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 def cmd_release(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
+    manifest_path = (
+        (args.manifest if args.manifest.is_absolute() else repo / args.manifest)
+        if args.manifest is not None
+        else repo / ".release-infra.json"
+    )
     manifest = load_manifest(repo, args.manifest)
     mode = args.mode or str(manifest.get("mode", "pr"))
     if mode not in ("pr", "direct"):
@@ -306,6 +317,20 @@ def cmd_release(args: argparse.Namespace) -> int:
     )
 
     if args.dry_run:
+        # Validate version-file specs and changelog splice rules without mutating disk.
+        if manifest.get("version_files"):
+            for spec in manifest["version_files"]:
+                rel = spec.get("path")
+                if not rel or not (repo / str(rel)).exists():
+                    raise ReleaseCLIError(f"Version file not found: {repo / str(rel)}")
+        changelog_path = repo / str(manifest.get("changelog", "CHANGELOG.md"))
+        existing_cl = changelog_path.read_text(encoding="utf-8") if changelog_path.exists() else ""
+        changelog_splice.splice_changelog(
+            existing_cl,
+            rendered,
+            next_version,
+            unreleased_policy=str(manifest.get("unreleased_policy", "fail")),
+        )
         print(f"[dry-run] current={current} next={next_version} tag={tag} mode={mode}")
         print(rendered, end="")
         for warning in diagnostics["warnings"]:
@@ -327,6 +352,7 @@ def cmd_release(args: argparse.Namespace) -> int:
         cfg_path = _write_merged_release_it_config(
             repo,
             manifest,
+            manifest_path=manifest_path,
             version=next_version,
             section_file=section_path,
             mode=mode,

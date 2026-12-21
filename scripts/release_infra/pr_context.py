@@ -208,11 +208,11 @@ def fetch_github_prs_for_commits(
         for idx, sha in enumerate(batch):
             fields.append(
                 f'c{idx}: object(oid: "{sha}") {{ ... on Commit {{ '
-                "associatedPullRequests(first: 10) { nodes { "
+                "associatedPullRequests(first: 10) { pageInfo { hasNextPage } nodes { "
                 "number title body url merged mergedAt baseRefName "
                 "mergeCommit { oid } "
                 "author { login } "
-                "labels(first: 30) { nodes { name } } "
+                "labels(first: 30) { pageInfo { hasNextPage } nodes { name } } "
                 "} } } }"
             )
         query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ ' + " ".join(fields) + " } }"
@@ -260,19 +260,27 @@ def fetch_github_prs_for_commits(
                     time.sleep(2**attempt)
                     continue
                 raise ChangelogError(f"GitHub API request failed ({last_error})") from exc
-            except urllib.error.URLError as exc:
-                last_error = str(exc.reason)
+            except (urllib.error.URLError, TimeoutError) as exc:
+                last_error = str(getattr(exc, "reason", exc))
                 if attempt + 1 < max_retries:
                     time.sleep(2**attempt)
                     continue
                 raise ChangelogError(f"GitHub API unreachable: {last_error}") from exc
+            except json.JSONDecodeError as exc:
+                raise ChangelogError(f"GitHub API returned invalid JSON: {exc}") from exc
 
         if response_data is None:
             raise ChangelogError(f"GitHub API request exhausted retries: {last_error}")
 
         for idx, sha in enumerate(batch):
             node = response_data.get(f"c{idx}") or {}
-            pr_nodes = (node.get("associatedPullRequests") or {}).get("nodes") or []
+            assoc = node.get("associatedPullRequests") or {}
+            if (assoc.get("pageInfo") or {}).get("hasNextPage"):
+                raise ChangelogError(f"Commit {sha[:7]} has more than 10 associated PRs; refusing to truncate.")
+            pr_nodes = assoc.get("nodes") or []
+            for pr in pr_nodes:
+                if pr and ((pr.get("labels") or {}).get("pageInfo") or {}).get("hasNextPage"):
+                    raise ChangelogError(f"PR #{pr.get('number')} has more than 30 labels; refusing to truncate.")
             result[sha] = [pr for pr in pr_nodes if pr and pr.get("merged")]
 
     return result
@@ -312,8 +320,22 @@ def _extract_sections(body: str) -> dict[str, str]:
     cleaned = HTML_COMMENT_RE.sub("", body or "")
     sections: dict[str, list[str]] = {}
     current: str | None = None
+    in_fence = False
+    fence_char = ""
     for line in cleaned.splitlines():
-        heading = re.match(r"^#{1,4}\s+(.+?)\s*$", line)
+        fence_m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence_m:
+            marker = fence_m.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = marker
+            elif marker == fence_char:
+                in_fence = False
+                fence_char = ""
+            if current is not None:
+                sections[current].append(line)
+            continue
+        heading = None if in_fence else re.match(r"^#{1,4}\s+(.+?)\s*$", line)
         if heading:
             current = heading.group(1).strip().lower()
             sections.setdefault(current, [])

@@ -55,7 +55,7 @@ def check_github_release_state(
     api_base: str = "https://api.github.com",
     timeout: int = 20,
 ) -> str:
-    """Return 'absent', 'draft', or raise GuardError on published release or API error."""
+    """Return 'absent_or_draft' (HTTP 404 from /releases/tags/{tag}) or raise GuardError on published release or API error."""
     if not token:
         raise GuardError("GITHUB_TOKEN is required to check existing GitHub Releases (fail-closed).")
     url = f"{api_base.rstrip('/')}/repos/{github_repo}/releases/tags/{tag}"
@@ -79,13 +79,14 @@ def check_github_release_state(
         finally:
             exc.close()
         if exc.code == 404:
-            return "absent"
+            # GitHub REST /releases/tags/{tag} returns 404 for both absent and draft releases.
+            return "absent_or_draft"
         raise GuardError(f"GitHub Release check failed with HTTP {exc.code}: {body}") from exc
-    except urllib.error.URLError as exc:
-        raise GuardError(f"GitHub Release check unreachable: {exc.reason}") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise GuardError(f"GitHub Release check unreachable: {getattr(exc, 'reason', exc)}") from exc
 
     if data.get("draft") is True:
-        return "draft"
+        return "absent_or_draft"
     raise GuardError(f"Release '{tag}' is already published in {github_repo}; refusing to overwrite.")
 
 

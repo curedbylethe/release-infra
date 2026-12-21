@@ -8,9 +8,9 @@ on:
         required: true
         type: string
       node_version:
-        description: "Pinned Node.js version"
+        description: "Pinned Node.js version (use 24+ for npm OIDC trusted publishing without NPM_TOKEN)"
         required: false
-        default: "22"
+        default: "24"
         type: string
       artifact_name:
         description: "Workflow artifact containing packed .tgz tarball"

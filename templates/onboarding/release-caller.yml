@@ -43,6 +43,5 @@ jobs:
       package_name: mytool
       file_path: Formula/mytool.rb
       release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
-      checksums_artifact: ${{ needs.publish.outputs.checksums_artifact }}
     secrets:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

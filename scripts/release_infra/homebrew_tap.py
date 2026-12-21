@@ -167,34 +167,41 @@ def update_cask(
 
 def sync_tap_branch(tap_repo: Path, *, branch: str, title: str, target_file: Path, updated_content: str) -> bool:
     """Switch to or create bump branch, write updated_content, commit/push if changed. Returns True if pushed."""
+    repo_root = tap_repo.resolve()
+    resolved_target = target_file.resolve()
+    try:
+        rel_target = str(resolved_target.relative_to(repo_root))
+    except ValueError as exc:
+        raise TapError(f"Target file '{target_file}' is outside tap repository '{tap_repo}'.") from exc
+
     check = subprocess.run(
-        ["git", "-C", str(tap_repo), "ls-remote", "--exit-code", "--heads", "origin", branch],
+        ["git", "-C", str(repo_root), "ls-remote", "--exit-code", "--heads", "origin", branch],
         text=True,
         capture_output=True,
         check=False,
     )
     if check.returncode == 0:
-        subprocess.run(["git", "-C", str(tap_repo), "fetch", "origin", branch], check=True)
-        subprocess.run(["git", "-C", str(tap_repo), "checkout", "-B", branch, f"origin/{branch}"], check=True)
+        subprocess.run(["git", "-C", str(repo_root), "fetch", "origin", branch], check=True)
+        subprocess.run(["git", "-C", str(repo_root), "checkout", "-B", branch, f"origin/{branch}"], check=True)
     else:
-        subprocess.run(["git", "-C", str(tap_repo), "checkout", "-B", branch], check=True)
+        subprocess.run(["git", "-C", str(repo_root), "checkout", "-B", branch], check=True)
 
-    target_file.write_text(updated_content, encoding="utf-8")
-    subprocess.run(["git", "-C", str(tap_repo), "add", "--", str(target_file)], check=True)
+    resolved_target.write_text(updated_content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_root), "add", "--", rel_target], check=True)
     diff_res = subprocess.run(
-        ["git", "-C", str(tap_repo), "diff", "--cached", "--quiet"],
+        ["git", "-C", str(repo_root), "diff", "--cached", "--quiet"],
         check=False,
     )
     if diff_res.returncode == 0:
         return False
 
-    subprocess.run(["git", "-C", str(tap_repo), "config", "user.name", "github-actions[bot]"], check=True)
+    subprocess.run(["git", "-C", str(repo_root), "config", "user.name", "github-actions[bot]"], check=True)
     subprocess.run(
-        ["git", "-C", str(tap_repo), "config", "user.email", "4189824+github-actions[bot]@users.noreply.github.com"],
+        ["git", "-C", str(repo_root), "config", "user.email", "4189824+github-actions[bot]@users.noreply.github.com"],
         check=True,
     )
-    subprocess.run(["git", "-C", str(tap_repo), "commit", "-m", title], check=True)
-    subprocess.run(["git", "-C", str(tap_repo), "push", "origin", branch], check=True)
+    subprocess.run(["git", "-C", str(repo_root), "commit", "-m", title], check=True)
+    subprocess.run(["git", "-C", str(repo_root), "push", "origin", branch], check=True)
     return True
 
 
@@ -311,7 +318,6 @@ def main(argv: list[str] | None = None) -> int:
             body=f"Bump `{args.name}` to `{ver}`.",
             target_file=args.file,
             updated_content=updated,
-            dry_run=args.dry_run,
         )
         print(url)
         return 0
