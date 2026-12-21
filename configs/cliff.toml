@@ -1,0 +1,37 @@
+# Shared git-cliff configuration for PR-metadata-derived Keep a Changelog output.
+# Render from JSON produced by scripts/release_infra/pr_context.py:
+#   git-cliff --config configs/cliff.toml --from-context context.json
+
+[changelog]
+header = ""
+body = """
+{%- if extra and extra.offline_fallback %}
+> **Warning:** Generated in offline fallback mode without GitHub PR metadata. Do not use for production releases.
+
+{% endif -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{%- if commits | length == 0 %}
+
+No user-facing changes recorded.
+{%- endif %}
+{%- set groups = ["Breaking Changes", "Security", "Added", "Changed", "Performance", "Deprecated", "Removed", "Fixed", "Documentation", "Other Changes"] -%}
+{%- for target_group in groups -%}
+  {%- set matched = commits | filter(attribute="group", value=target_group) -%}
+  {%- if matched | length > 0 %}
+
+### {{ target_group }}
+{% for commit in matched %}
+- {% if commit.extra and commit.extra.pr_summary %}{{ commit.extra.pr_summary }}{% else %}{{ commit.message | trim }}{% endif %}{% if commit.github and commit.github.pr_number %} ([{% raw %}#{% endraw %}{{ commit.github.pr_number }}]({{ commit.extra.pr_url }})){% elif commit.id %} (`{{ commit.id | truncate(length=7, end="") }}`){% endif %}{% if commit.github and commit.github.pr_author %} by @{{ commit.github.pr_author }}{% elif commit.author and commit.author.name %} by {{ commit.author.name }}{% endif %}{% if commit.extra and commit.extra.breaking_notes %}
+  - **Breaking:** {{ commit.extra.breaking_notes | trim }}{% endif %}{% if commit.extra and commit.extra.migration_notes %}
+  - **Migration:** {{ commit.extra.migration_notes | trim }}{% endif %}{% endfor %}
+  {%- endif -%}
+{%- endfor %}
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+split_commits = false
+tag_pattern = "v[0-9].*"
