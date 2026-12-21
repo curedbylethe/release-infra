@@ -31,6 +31,40 @@ def _update_plain(path: Path, version: str, verify_only: bool) -> str:
     return version
 
 
+def _find_top_level_json_string_span(raw: str, key: str) -> tuple[int, int] | None:
+    """Return value content (start, end) span for a top-level string field in a JSON object."""
+    depth = 0
+    idx = 0
+    length = len(raw)
+    decoder = json.JSONDecoder()
+    while idx < length:
+        ch = raw[idx]
+        if ch == '"':
+            try:
+                parsed, end = decoder.raw_decode(raw, idx)
+            except json.JSONDecodeError:
+                return None
+            if depth == 1 and isinstance(parsed, str) and parsed == key:
+                pos = end
+                while pos < length and raw[pos] in " \t\r\n":
+                    pos += 1
+                if pos < length and raw[pos] == ":":
+                    pos += 1
+                    while pos < length and raw[pos] in " \t\r\n":
+                        pos += 1
+                    if pos < length and raw[pos] == '"':
+                        _, val_end = decoder.raw_decode(raw, pos)
+                        return pos + 1, val_end - 1
+            idx = end
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        idx += 1
+    return None
+
+
 def _update_json(path: Path, version: str, key: str, verify_only: bool) -> str:
     raw = path.read_text(encoding="utf-8")
     data = json.loads(raw)
@@ -41,11 +75,11 @@ def _update_json(path: Path, version: str, key: str, verify_only: bool) -> str:
         if current != version:
             raise VersionFileError(f"{path}: expected {key}='{version}', found '{current}'.")
         return current
-    pattern = re.compile(rf'("{re.escape(key)}"\s*:\s*")([^"]*)(")')
-    updated, count = pattern.subn(lambda m: f"{m.group(1)}{version}{m.group(3)}", raw, count=1)
-    if count != 1:
-        raise VersionFileError(f"{path}: expected exactly one JSON field '{key}' to update.")
-    path.write_text(updated, encoding="utf-8")
+    span = _find_top_level_json_string_span(raw, key)
+    if span is None:
+        raise VersionFileError(f"{path}: expected top-level string field '{key}' to update.")
+    start, end = span
+    path.write_text(raw[:start] + version + raw[end:], encoding="utf-8")
     return version
 
 

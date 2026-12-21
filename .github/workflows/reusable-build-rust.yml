@@ -13,7 +13,7 @@ on:
         default: stable
         type: string
       matrix_json:
-        description: "JSON array of build legs ({runner, target, container?, apt_packages?, smoke_cmd?})"
+        description: "JSON array of build legs ({runner, target, container?, apt_packages?})"
         required: true
         type: string
       build_command:

@@ -64,6 +64,8 @@ jobs:
       RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
 
   # Chained directly from tag outputs so GITHUB_TOKEN tag pushes still publish.
+  # Note: if RELEASE_TOKEN is configured and release-caller.yml also listens on push tags,
+  # keep only one publish path active to avoid a duplicate run hitting release_guard.
   publish:
     needs: tag
     uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA

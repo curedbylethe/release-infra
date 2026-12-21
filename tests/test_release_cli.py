@@ -371,6 +371,52 @@ class TestReleaseCLI(unittest.TestCase):
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("not synced", stale.stderr)
 
+    def test_custom_manifest_stage_files_bool_plugin_override_and_nested_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init", "-b", "main")
+            (repo / "VERSION").write_text("0.1.0\n", encoding="utf-8")
+            (repo / "Cargo.lock").write_text("lock-v0.1.0\n", encoding="utf-8")
+            custom_manifest = repo / "custom-manifest.json"
+            custom_manifest.write_text(
+                json.dumps(
+                    {
+                        "version_files": [
+                            {"path": "VERSION", "type": "plain", "stage_files": ["Cargo.lock"]}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (repo / ".release-it.json").write_text(json.dumps({"npm": False}), encoding="utf-8")
+            manifest = cli.load_manifest(repo, custom_manifest)
+            cfg_path = cli._write_merged_release_it_config(
+                repo,
+                manifest,
+                manifest_path=custom_manifest,
+                version="0.2.0",
+                section_file=repo / "sec.md",
+                mode="direct",
+                no_push=True,
+            )
+            try:
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertFalse(cfg["npm"]["publish"])
+                hooks = cfg["hooks"]["after:bump"]
+                self.assertTrue(any("custom-manifest.json" in h for h in hooks))
+                self.assertTrue(any("Cargo.lock" in h and h.startswith("git add -- ") for h in hooks))
+            finally:
+                cfg_path.unlink(missing_ok=True)
+
+            nested = repo / "pkg.json"
+            nested.write_text('{"meta": {"version": "9.9.9"}, "version": "1.0.0"}\n', encoding="utf-8")
+            version_files.process_version_file(repo, {"path": "pkg.json", "type": "json", "key": "version"}, "1.1.0")
+            parsed = json.loads(nested.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["meta"]["version"], "9.9.9")
+            self.assertEqual(parsed["version"], "1.1.0")
+
 
 if __name__ == "__main__":
     unittest.main()

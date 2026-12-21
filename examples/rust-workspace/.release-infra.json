@@ -17,6 +17,9 @@
         "my-app",
         "--precise",
         "{version}"
+      ],
+      "stage_files": [
+        "Cargo.lock"
       ]
     }
   ]

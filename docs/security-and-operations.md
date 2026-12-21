@@ -32,7 +32,7 @@ Every workflow sets top-level `permissions: contents: read`, uses `persist-crede
 | `reusable-build-node.yml` | `contents: read` | None |
 | `reusable-publish-goreleaser.yml` | `contents: write`, `id-token: write`, `attestations: write` | `HOMEBREW_TAP_TOKEN` (only when GoReleaser `homebrew_casks` pushes directly) |
 | `reusable-distribute-homebrew.yml` | `contents: read` | `TAP_APP_ID` + `TAP_APP_PRIVATE_KEY` (preferred short-lived token) or `HOMEBREW_TAP_TOKEN` (fine-grained PAT scoped to tap repo: `Contents: write`, `Pull requests: write`) |
-| `reusable-distribute-npm.yml` | `contents: read`, `id-token: write` | None with OIDC trusted publishing (`use_oidc: true`), or `NPM_TOKEN` when `use_oidc: false` |
+| `reusable-distribute-npm.yml` | `contents: read`, `id-token: write` | None with OIDC trusted publishing (`use_oidc: true`, default `node_version: "24"` / npm >= 11.5.1; first-time packages need one initial publish before enabling Trusted Publishers), or `NPM_TOKEN` when `use_oidc: false` |
 
 If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-distribute-homebrew.yml` skips tap PR creation with a diagnostic message instead of failing the published release.
 
@@ -41,9 +41,8 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 - Prepare and tag workflows serialize per repository (`cancel-in-progress: false`).
 - Publish workflows serialize per repository and tag (`cancel-in-progress: false`).
 - Homebrew updates serialize per tap repository and package (`cancel-in-progress: false`).
-- `scripts/release_infra/release_guard.py` queries the GitHub Releases API before GoReleaser runs:
-  - HTTP `404` (`absent`): safe to proceed.
-  - Existing draft release (`draft`): safe to retry; GoReleaser runs with `replace_existing_draft: true` and `replace_existing_artifacts: true`.
+- `scripts/release_infra/release_guard.py` queries the GitHub Releases API (`GET /repos/{owner}/{repo}/releases/tags/{tag}`) before GoReleaser runs:
+  - HTTP `404` (`absent_or_draft`): GitHub returns `404` for both absent and draft releases; safe to proceed because GoReleaser sets `replace_existing_draft: true` and `replace_existing_artifacts: true`.
   - Existing published release (`draft: false`): fails closed to prevent overwriting immutable release assets.
   - Any HTTP error or unreachable API: fails closed.
 

@@ -21,7 +21,7 @@ No user-facing changes recorded.
 
 ### {{ target_group }}
 {% for commit in matched %}
-- {% if commit.extra and commit.extra.pr_summary %}{{ commit.extra.pr_summary }}{% else %}{{ commit.message | trim }}{% endif %}{% if commit.github and commit.github.pr_number %} ([{% raw %}#{% endraw %}{{ commit.github.pr_number }}]({{ commit.extra.pr_url }})){% elif commit.id %} (`{{ commit.id | truncate(length=7, end="") }}`){% endif %}{% if commit.github and commit.github.pr_author %} by @{{ commit.github.pr_author }}{% elif commit.author and commit.author.name %} by {{ commit.author.name }}{% endif %}{% if commit.extra and commit.extra.breaking_notes %}
+- {% if commit.extra and commit.extra.pr_summary %}{{ commit.extra.pr_summary }}{% else %}{{ commit.message | trim }}{% endif %}{% if commit.github and commit.github.pr_number %} ([{% raw %}#{% endraw %}{{ commit.github.pr_number }}]({{ commit.extra.pr_url }})){% elif commit.id %} (`{{ commit.id | truncate(length=7, end="") }}`){% endif %}{% if commit.github and commit.github.pr_author %} by @{{ commit.github.pr_author }}{% elif commit.github and commit.github.pr_number %}{% elif commit.author and commit.author.name %} by {{ commit.author.name }}{% endif %}{% if commit.extra and commit.extra.breaking_notes %}
   - **Breaking:** {{ commit.extra.breaking_notes | trim }}{% endif %}{% if commit.extra and commit.extra.migration_notes %}
   - **Migration:** {{ commit.extra.migration_notes | trim }}{% endif %}{% endfor %}
   {%- endif -%}

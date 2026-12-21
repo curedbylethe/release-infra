@@ -17,7 +17,7 @@ jobs:
     uses: curedbylethe/release-infra/.github/workflows/reusable-build-node.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
     with:
       ref: ${{ github.ref_name }}
-      node_version: "22"
+      node_version: "24"
       build_command: npm run build
       test_command: npm test
 

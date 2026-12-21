@@ -151,12 +151,12 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             Handler.mode = "absent"
             self.assertEqual(
                 release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base),
-                "absent",
+                "absent_or_draft",
             )
             Handler.mode = "draft"
             self.assertEqual(
                 release_guard.check_github_release_state("o/r", "v1.0.0", "tok", api_base=api_base),
-                "draft",
+                "absent_or_draft",
             )
             Handler.mode = "published"
             with self.assertRaises(release_guard.GuardError):
@@ -336,6 +336,22 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             )
             self.assertTrue(third)
             self.assertIn("# updated", formula.read_text(encoding="utf-8"))
+
+            # Relative paths (matching reusable-distribute-homebrew.yml) must succeed.
+            orig_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                fourth = homebrew_tap.sync_tap_branch(
+                    Path("tap"),
+                    branch="bump-demo-v1.1.0",
+                    title="demo 1.1.0",
+                    target_file=Path("tap/Formula/demo.rb"),
+                    updated_content='version "1.1.0"\n# rel\n',
+                )
+            finally:
+                os.chdir(orig_cwd)
+            self.assertTrue(fourth)
+            self.assertIn("# rel", formula.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
