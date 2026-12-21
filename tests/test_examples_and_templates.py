@@ -24,6 +24,20 @@ FORBIDDEN_RELEASE_CMD_RE = re.compile(r"\bgh\s+release\s+(create|edit)\b")
 
 
 class TestExamplesAndTemplates(unittest.TestCase):
+    def test_onboarding_pins_workflows_and_tooling_together(self) -> None:
+        templates = ROOT / "templates" / "onboarding"
+        prepare = (templates / "release-prep-caller.yml").read_text()
+        publish = (templates / "release-caller.yml").read_text()
+        for workflow in (prepare, publish):
+            pins = re.findall(r"uses: curedbylethe/release-infra/\.github/workflows/[^@]+@([a-f0-9]{40})", workflow)
+            self.assertEqual(len(pins), 2)
+            self.assertEqual(pins, re.findall(r"release_infra_ref: ([a-f0-9]{40})", workflow))
+            self.assertEqual(len(set(pins)), 1)
+        self.assertEqual(
+            re.findall(r"release_infra_ref: ([a-f0-9]{40})", prepare),
+            re.findall(r"release_infra_ref: ([a-f0-9]{40})", publish),
+        )
+
     def test_publish_finalization_retries_independently(self) -> None:
         workflow = (ROOT / ".github/workflows/reusable-publish-goreleaser.yml").read_text()
         publish, finalize = workflow.split("\n  finalize:\n")

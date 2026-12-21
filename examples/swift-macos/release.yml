@@ -48,13 +48,13 @@ jobs:
 
   homebrew:
     needs: publish
-    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@c0fa5d9efd75902036285349ab0f1dc559aff9a7 # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@9c9dd1c899639aeb7dbe283e148a1858a6212ce2 # pin to merged release-infra SHA
     with:
       tag: ${{ needs.publish.outputs.tag }}
       tap_repository: owner/homebrew-tap
       kind: git-formula
       package_name: myapp
       file_path: Formula/myapp.rb
-      release_infra_ref: c0fa5d9efd75902036285349ab0f1dc559aff9a7 # pin to merged release-infra SHA
+      release_infra_ref: 9c9dd1c899639aeb7dbe283e148a1858a6212ce2 # pin to merged release-infra SHA
     secrets:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
