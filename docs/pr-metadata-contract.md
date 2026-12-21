@@ -41,7 +41,7 @@ Sections render in fixed Keep a Changelog order:
 9. `Documentation` — `kind:docs`, `docs`, `documentation`.
 10. `Other Changes` — fallback for unlabeled PRs and direct commits.
 
-Repositories may supply a custom `label_map` object in `.release-infra.json`.
+The first matching group in this list wins when several labels match. Repositories may supply a custom `label_map` object in `.release-infra.json`. Map labels to the exact group names above. Unknown groups fail validation.
 
 ## Contributor attribution
 
@@ -54,6 +54,8 @@ Exclude non-user-facing PRs using any of:
 - Labels: `changelog:skip`, `skip-changelog`, `no-changelog`, `skip-release-notes`
 - Body marker: `<!-- changelog:skip -->`
 - Body line: `Changelog: none`
+
+Body exclusion markers apply outside fenced code blocks.
 
 If a PR combines an exclusion marker with any breaking-change signal, `pr_context.py` fails closed and refuses to skip it.
 

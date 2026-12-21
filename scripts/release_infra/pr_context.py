@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -316,25 +317,26 @@ def _normalize_labels(pr: dict[str, Any]) -> list[str]:
     return []
 
 
+def _markdown_lines(body: str) -> Iterator[tuple[str, bool]]:
+    fence = ""
+    for line in body.splitlines():
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if match:
+            marker, rest = match.groups()
+            if fence and marker[0] == fence[0] and len(marker) >= len(fence) and not rest.strip():
+                fence = ""
+                yield line, True
+                continue
+            if not fence and (marker[0] == "~" or "`" not in rest):
+                fence = marker
+        yield line, bool(fence)
+
+
 def _extract_sections(body: str) -> dict[str, str]:
     cleaned = HTML_COMMENT_RE.sub("", body or "")
     sections: dict[str, list[str]] = {}
     current: str | None = None
-    in_fence = False
-    fence_char = ""
-    for line in cleaned.splitlines():
-        fence_m = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if fence_m:
-            marker = fence_m.group(1)[0]
-            if not in_fence:
-                in_fence = True
-                fence_char = marker
-            elif marker == fence_char:
-                in_fence = False
-                fence_char = ""
-            if current is not None:
-                sections[current].append(line)
-            continue
+    for line, in_fence in _markdown_lines(cleaned):
         heading = None if in_fence else re.match(r"^#{1,4}\s+(.+?)\s*$", line)
         if heading:
             current = heading.group(1).strip().lower()
@@ -400,10 +402,10 @@ def _pick_group(
 ) -> tuple[str, bool]:
     if is_breaking:
         return "Breaking Changes", False
-    lowered = [lb.lower() for lb in labels]
-    for lb in lowered:
-        if lb in label_map:
-            return label_map[lb], False
+    groups = {label_map.get(label.lower()) for label in labels}
+    for group in GROUP_ORDER:
+        if group in groups:
+            return group, False
     if title_prefix and title_prefix in TITLE_PREFIX_MAP:
         return TITLE_PREFIX_MAP[title_prefix], True
     return "Other Changes", True
@@ -446,10 +448,12 @@ def _extract_summary(pr_title: str, sections: dict[str, str]) -> str:
 def _detect_skip(labels: list[str], body: str, skip_labels: set[str]) -> bool:
     if any(lb.lower() in skip_labels for lb in labels):
         return True
-    if "<!-- changelog:skip -->" in (body or "").lower():
-        return True
-    if re.search(r"^\s*changelog:\s*none\s*$", body or "", re.IGNORECASE | re.MULTILINE):
-        return True
+    for line, in_fence in _markdown_lines(body or ""):
+        if not in_fence and (
+            "<!-- changelog:skip -->" in line.lower()
+            or re.fullmatch(r"[ \t]*changelog:[ \t]*none[ \t]*", line, re.IGNORECASE)
+        ):
+            return True
     return False
 
 
@@ -468,7 +472,12 @@ def build_context(
     bot_logins: list[str] | tuple[str, ...] = DEFAULT_BOT_LOGINS,
     offline_fallback: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    effective_labels = {k.lower(): v for k, v in (label_map or DEFAULT_LABEL_MAP).items()}
+    if label_map is not None and not isinstance(label_map, dict):
+        raise ChangelogError("label_map must be an object.")
+    effective_labels = {key.lower(): group for key, group in (label_map or DEFAULT_LABEL_MAP).items()}
+    for label, group in effective_labels.items():
+        if group not in GROUP_ORDER:
+            raise ChangelogError(f"Unsupported changelog group {group!r} for label {label!r}.")
     breaking_set = {lb.lower() for lb in breaking_labels}
     skip_set = {lb.lower() for lb in skip_labels}
     bot_set = {b.lower() for b in bot_logins}

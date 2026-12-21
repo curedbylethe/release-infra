@@ -7,6 +7,15 @@ on:
         description: "Exact release tag to create (for example v1.2.3)"
         required: true
         type: string
+      release_commit:
+        description: "Full SHA of the merged release PR commit"
+        required: true
+        type: string
+      require_release_token:
+        description: "Require a scoped token to trigger tag-push publishing"
+        required: false
+        default: false
+        type: boolean
       default_branch:
         description: "Default branch that must contain the release commit"
         required: false
@@ -70,21 +79,41 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           DEFAULT_BRANCH: ${{ inputs.default_branch }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REQUIRE_RELEASE_TOKEN: ${{ inputs.require_release_token }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           set -eu
+          if [ "${REQUIRE_RELEASE_TOKEN:-false}" = true ] && [ -z "${RELEASE_TOKEN:-}" ]; then
+            echo "RELEASE_TOKEN is required for tag-push publishing." >&2
+            exit 1
+          fi
+          if ! [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Expected a full release commit SHA." >&2
+            exit 1
+          fi
+          git -C repo merge-base --is-ancestor "$RELEASE_COMMIT" "origin/$DEFAULT_BRANCH"
+          git -C repo checkout --detach "$RELEASE_COMMIT"
           python3 tooling/scripts/release_infra/release_guard.py \
             --repo repo \
             --tag "$TAG" \
             --branch-ref "origin/${DEFAULT_BRANCH}" \
             --no-ancestry-check
-          if git -C repo ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "Tag ${TAG} already exists on origin; skipping creation."
+          tag_ref="refs/tags/$TAG"
+          remote_tags=$(git -C repo ls-remote --tags origin "$tag_ref" "$tag_ref^{}")
+          if [ -n "$remote_tags" ]; then
+            remote_commit=$(awk -v ref="$tag_ref" '$2 == ref { oid = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : oid) }' <<<"$remote_tags")
+            if [ "$remote_commit" != "$RELEASE_COMMIT" ]; then
+              echo "Tag $TAG points to $remote_commit, expected $RELEASE_COMMIT." >&2
+              exit 1
+            fi
+            echo "Tag $TAG already points to $RELEASE_COMMIT."
           else
             git -C repo config user.name "github-actions[bot]"
             git -C repo config user.email "4189824+github-actions[bot]@users.noreply.github.com"
-            git -C repo tag -a "$TAG" -m "Release ${TAG}"
-            git -C repo push origin "refs/tags/${TAG}"
+            git -C repo tag -a "$TAG" -m "Release ${TAG}" "$RELEASE_COMMIT"
+            git -C repo push origin "$tag_ref"
           fi
           version="${TAG#v}"
           {

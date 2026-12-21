@@ -6,8 +6,8 @@ This guide covers protected branches, permissions, credentials, concurrency, dup
 
 | Mode | Behavior | Recommended for |
 | :--- | :------- | :-------------- |
-| `pr` (default) | Creates `release/vX.Y.Z`, bumps version files, splices `CHANGELOG.md`, commits without tagging, pushes branch, and opens a release PR. Merging triggers `reusable-tag-release.yml`. | Protected `main` branches |
-| `direct` | Bumps version files, splices `CHANGELOG.md`, commits, creates annotated tag `vX.Y.Z`, and pushes both directly. | Unprotected repositories |
+| `pr` (default) | Creates `release/vX.Y.Z`, bumps version files, splices `CHANGELOG.md`, commits without tagging, pushes branch, and opens a release PR. Merging triggers `reusable-tag-release.yml`, which tags the merge commit after verifying its ancestry. | Protected `main` branches |
+| `direct` | Bumps version files, splices `CHANGELOG.md`, commits, creates annotated tag `vX.Y.Z`, and pushes both atomically. | Unprotected repositories |
 
 Both modes fail if the working tree is dirty, if the requested tag already exists locally or on `origin`, or if local `HEAD` does not match `origin/<default_branch>` (unless `--no-fetch` is explicitly passed for offline testing).
 
@@ -15,8 +15,8 @@ Both modes fail if the working tree is dirty, if the requested tag already exist
 
 GitHub Actions does not trigger `on: push: tags` workflows for tags pushed using the default `GITHUB_TOKEN`. `release-infra` supports two safe patterns:
 
-1. **Direct workflow chaining (recommended):** Use [`templates/onboarding/release-prep-caller.yml`](../templates/onboarding/release-prep-caller.yml), which chains `reusable-publish-goreleaser.yml` directly onto `reusable-tag-release.yml` outputs (`needs.tag.outputs.tag`). This works even with `GITHUB_TOKEN`.
-2. **Scoped `RELEASE_TOKEN`:** Provide a fine-grained PAT or GitHub App token with `Contents: write` and `Pull requests: write` so tag pushes trigger `on: push: tags` workflows directly.
+1. **Scoped `RELEASE_TOKEN`:** The [onboarding template](../templates/onboarding/release-prep-caller.yml) requires a fine-grained PAT or a GitHub App installation token scoped to the consumer repository with `Contents: write` and `Pull requests: write`. The tag push triggers the matching release workflow, including its build and distribution jobs.
+2. **Direct workflow chaining:** Custom callers can use `GITHUB_TOKEN` for tagging and pass `needs.tag.outputs.tag` to the appropriate build, publish, and distribution jobs. Keep one publish path per tag.
 
 ## Permissions and credential matrix
 

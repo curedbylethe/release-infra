@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from release_infra import cli  # noqa: E402
 
-USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s*#.*)?$", re.MULTILINE)
+USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:[ \t]*#[ \t]*(.*))?$", re.MULTILINE)
 SHA_PIN_RE = re.compile(r"@[0-9a-f]{40}$")
 FORBIDDEN_RELEASE_CMD_RE = re.compile(r"\bgh\s+release\s+(create|edit)\b")
 
@@ -56,6 +56,9 @@ class TestExamplesAndTemplates(unittest.TestCase):
             for match in USES_RE.finditer(text):
                 ref = match.group(1)
                 self.assertRegex(ref, SHA_PIN_RE, f"{wf} uses unpinned action reference: {ref}")
+                if not ref.startswith("curedbylethe/release-infra/.github/workflows/"):
+                    self.assertRegex(match.group(2) or "", r"^v[0-9]+\.[0-9]+\.[0-9]+(?:[ -]|$)",
+                                     f"{wf} is missing the action release version: {ref}")
             for line in text.splitlines():
                 if "release_infra_ref:" in line and "${{" not in line:
                     ref_val = line.split("release_infra_ref:", 1)[1].split("#", 1)[0].strip()

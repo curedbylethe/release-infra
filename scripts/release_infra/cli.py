@@ -20,7 +20,7 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
-from release_infra import changelog_splice, pr_context, version_files  # noqa: E402
+from release_infra import changelog_splice, pr_context, release_guard, version_files  # noqa: E402
 
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
 BUMP_KINDS = ("patch", "minor", "major")
@@ -83,8 +83,7 @@ def resolve_next_version(current: str, target: str) -> str:
         return f"{major}.{minor + 1}.0"
     if clean == "major":
         return f"{major + 1}.0.0"
-    m = SEMVER_RE.match(clean)
-    if not m:
+    if not release_guard.TAG_RE.fullmatch(f"v{clean.removeprefix('v')}"):
         raise ReleaseCLIError(
             f"Invalid version or bump '{target}'. Expected patch, minor, major, or exact semver (e.g. 1.2.3 or 2.0.0-rc.1)."
         )
@@ -288,9 +287,27 @@ def cmd_release(args: argparse.Namespace) -> int:
         raise ReleaseCLIError(f"Must run on default branch '{default_branch}', currently on '{branch}'. Pass --allow-branch to override.")
 
     if not args.no_fetch:
-        _run(["git", "fetch", "origin", default_branch, "--tags"], repo)
         head_sha = _run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
-        remote_sha = _run(["git", "rev-parse", f"origin/{default_branch}"], repo).stdout.strip()
+        if args.dry_run:
+            remote_refs = dict(
+                (ref, oid) for oid, ref in (
+                    line.split() for line in _run(
+                        ["git", "ls-remote", "--refs", "origin", f"refs/heads/{default_branch}", "refs/tags/*"], repo
+                    ).stdout.splitlines()
+                )
+            )
+            remote_sha = remote_refs.pop(f"refs/heads/{default_branch}", "")
+            local_tags = dict(
+                line.split() for line in _run(
+                    ["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags"], repo
+                ).stdout.splitlines()
+            )
+            for ref, oid in remote_refs.items():
+                if local_tags.get(ref) != oid:
+                    raise ReleaseCLIError(f"Local {ref} differs from origin. Fetch tags before retrying the dry run.")
+        else:
+            _run(["git", "fetch", "origin", default_branch, "--tags"], repo)
+            remote_sha = _run(["git", "rev-parse", f"origin/{default_branch}"], repo).stdout.strip()
         if head_sha != remote_sha:
             raise ReleaseCLIError(
                 f"Local HEAD ({head_sha[:7]}) is not synced with origin/{default_branch} ({remote_sha[:7]}). "
@@ -300,6 +317,7 @@ def cmd_release(args: argparse.Namespace) -> int:
     current = current_version_from_tags(repo, "HEAD")
     next_version = resolve_next_version(current, args.target)
     tag = f"{manifest.get('tag_prefix', 'v')}{next_version}"
+    release_guard.validate_tag_syntax(tag)
     _check_tag_absent(repo, tag, fetch_remote=not args.no_fetch)
 
     rendered, _, diagnostics = pr_context.generate_release_section(
@@ -324,7 +342,7 @@ def cmd_release(args: argparse.Namespace) -> int:
                 if not rel or not (repo / str(rel)).exists():
                     raise ReleaseCLIError(f"Version file not found: {repo / str(rel)}")
         changelog_path = repo / str(manifest.get("changelog", "CHANGELOG.md"))
-        existing_cl = changelog_path.read_text(encoding="utf-8") if changelog_path.exists() else ""
+        existing_cl = changelog_path.read_bytes().decode("utf-8") if changelog_path.exists() else ""
         changelog_splice.splice_changelog(
             existing_cl,
             rendered,
@@ -394,7 +412,7 @@ def cmd_release(args: argparse.Namespace) -> int:
                     finally:
                         Path(pr_body_tmp.name).unlink(missing_ok=True)
             else:
-                _run(["git", "push", "origin", branch, tag], repo)
+                _run(["git", "push", "--atomic", "origin", f"refs/heads/{branch}", f"refs/tags/{tag}"], repo)
 
         print(json.dumps({"current": current, "version": next_version, "tag": tag, "mode": mode}))
         return 0
@@ -446,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (ReleaseCLIError, pr_context.ChangelogError, version_files.VersionFileError, changelog_splice.SpliceError) as exc:
+    except (ReleaseCLIError, pr_context.ChangelogError, release_guard.GuardError, version_files.VersionFileError, changelog_splice.SpliceError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

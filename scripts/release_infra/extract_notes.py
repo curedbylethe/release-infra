@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 HEADING_RE = re.compile(
-    r"^##\s+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s|$).*$",
+    r"^##[ \t]+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?=[ \t\r]|$)[^\r\n]*",
     re.MULTILINE,
 )
 LINK_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s+(\S+.*)$", re.MULTILINE)

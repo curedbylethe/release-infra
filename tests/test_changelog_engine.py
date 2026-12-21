@@ -361,6 +361,37 @@ class TestChangelogEngine(unittest.TestCase):
         self.assertLess(absorbed.index("## [0.8.0]"), absorbed.index("- Manual note."))
         self.assertLess(absorbed.index("- Manual note."), absorbed.index("## [0.7.0]"))
 
+    def test_fenced_example_is_not_a_skip_directive(self) -> None:
+        block = "````markdown\n```\n````text\nChangelog: none\n<!-- changelog:skip -->\n````\n"
+        self.assertFalse(pr_context._detect_skip([], block, set()))
+        self.assertTrue(pr_context._detect_skip([], block + "Changelog: none\n", set()))
+
+    def test_splice_cli_preserves_crlf_history(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            changelog = Path(td) / "CHANGELOG.md"
+            section = Path(td) / "section.md"
+            changelog.write_bytes(b"# Changelog\r\n\r\n## [Unreleased]\r\n\r\n## [1.0.0]\r\n\r\n- old  \r\n")
+            section.write_bytes(b"## [1.1.0]\n\n- new\n")
+            self.assertEqual(changelog_splice.main([str(changelog), str(section), "--version", "1.1.0"]), 0)
+            self.assertIn(b"## [1.0.0]\r\n\r\n- old  \r\n", changelog.read_bytes())
+            self.assertIn(b"## [1.1.0]\r\n\r\n- new\r\n", changelog.read_bytes())
+
+    def test_undated_release_note_keeps_first_line(self) -> None:
+        for heading in ("## [1.2.3]", "## 1.2.3"):
+            with self.subTest(heading=heading):
+                self.assertEqual(
+                    extract_notes.extract_release_notes(heading + "\n- first\n- second\n", "1.2.3"),
+                    "- first\n- second\n",
+                )
+
+    def test_category_mapping_is_validated_and_uses_group_precedence(self) -> None:
+        with self.assertRaisesRegex(pr_context.ChangelogError, "Fixes"):
+            pr_context.build_context(commits=[], pr_map={}, version="1.2.3", label_map={"bug": "Fixes"})
+        self.assertEqual(
+            pr_context._pick_group(["bug", "security"], False, None, pr_context.DEFAULT_LABEL_MAP),
+            ("Security", False),
+        )
+
     def test_extract_notes_round_trip_and_links(self) -> None:
         changelog = (
             "# Changelog\n\n"

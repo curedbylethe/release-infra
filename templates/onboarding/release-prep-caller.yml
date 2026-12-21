@@ -42,6 +42,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'release/v')
     runs-on: ubuntu-latest
     outputs:
@@ -59,22 +60,8 @@ jobs:
       contents: write
     with:
       tag: ${{ needs.resolve-release-pr.outputs.tag }}
+      release_commit: ${{ github.event.pull_request.merge_commit_sha }}
+      require_release_token: true
       release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
     secrets:
       RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-
-  # Chained directly from tag outputs so GITHUB_TOKEN tag pushes still publish.
-  # Note: if RELEASE_TOKEN is configured and release-caller.yml also listens on push tags,
-  # keep only one publish path active to avoid a duplicate run hitting release_guard.
-  publish:
-    needs: tag
-    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
-      goreleaser_config: .goreleaser.yaml
-      go_version_file: go.mod

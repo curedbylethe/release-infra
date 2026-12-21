@@ -34,7 +34,7 @@ Preview unreleased changes without modifying repository state:
 ./bin/release-preview minor --repo /path/to/repo
 ```
 
-Run an explicit release (add `--dry-run` to validate without writing commits, branches, or tags):
+Run an explicit release (add `--dry-run` to validate without changing Git refs or files):
 
 ```sh
 ./bin/release patch --repo /path/to/repo --dry-run
@@ -51,6 +51,8 @@ source /path/to/release-infra/shell/release.zsh
 ```
 
 The underlying CLI in [`bin/release`](bin/release) and [`bin/release-preview`](bin/release-preview) is POSIX `sh` over Python 3 standard library code and stays shell- and platform-independent.
+
+Dry runs check the remote branch and tags without fetching. Fetch first if the local branch or tags are stale.
 
 ## Repository onboarding overview
 
