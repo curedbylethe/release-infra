@@ -1,0 +1,25 @@
+# Base GoReleaser v2 OSS configuration for publishing prebuilt artifacts
+# produced by native CI build adapters (Rust, Swift/macOS, Node.js, or custom Go builds).
+# Stage all release artifacts in ./dist-stage before invoking GoReleaser.
+# Keep changelog.disable set to false so --release-notes is honored.
+version: 2
+
+builds:
+  - skip: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: ./dist-stage/*
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+  extra_files:
+    - glob: ./dist-stage/*
