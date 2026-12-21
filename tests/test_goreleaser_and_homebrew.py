@@ -80,13 +80,15 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             self.assertIn("godemo_", checksums.read_text(encoding="utf-8"))
             self.assertNotIn("skipping changelog", res.stdout.lower())
 
-        # 2. Prebuilt artifact OSS snapshot run (builds: skip: true + extra_files + --release-notes)
+        # 2. Prebuilt artifact OSS snapshot run with RELEASE_STAGE_DIR outside repo (clean tree)
         with tempfile.TemporaryDirectory() as td:
-            repo = Path(td)
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            stage = root / "dist-stage"
+            stage.mkdir()
             _git(repo, "init", "-b", "main")
             _git(repo, "remote", "add", "origin", "https://github.com/example/rustdemo.git")
-            stage = repo / "dist-stage"
-            stage.mkdir()
             artifact = stage / "rustdemo-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
             artifact.write_bytes(b"fake-release-archive")
             (repo / "notes.md").write_text("### Fixed\n\n- Prebuilt release notes preserved.\n", encoding="utf-8")
@@ -95,9 +97,12 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             _git(repo, "commit", "-m", "chore: initial")
             _git(repo, "tag", "-a", "v0.2.0", "-m", "v0.2.0")
 
+            env = os.environ.copy()
+            env["RELEASE_STAGE_DIR"] = str(stage)
             res = subprocess.run(
                 [gl, "release", "--snapshot", "--clean", "--release-notes", "notes.md"],
                 cwd=str(repo),
+                env=env,
                 text=True,
                 capture_output=True,
                 check=False,
@@ -108,6 +113,9 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             expected_sha = hashlib.sha256(b"fake-release-archive").hexdigest()
             self.assertIn(expected_sha, checksums.read_text(encoding="utf-8"))
             self.assertIn("rustdemo-0.2.0-x86_64-unknown-linux-gnu.tar.gz", checksums.read_text(encoding="utf-8"))
+            # Remove GoReleaser's dist output and verify repo had no untracked stage dir.
+            shutil.rmtree(repo / "dist")
+            self.assertEqual(_git(repo, "status", "--porcelain"), "")
 
     def test_release_guard_states_and_fail_closed(self) -> None:
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -278,6 +286,56 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
         self.assertIn('version "1.1.0"', cout)
         self.assertIn(arm_sha, cout)
         self.assertIn(intel_sha, cout)
+
+    def test_sync_tap_branch_reuses_remote_branch_idempotently(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin = root / "tap.git"
+            tap = root / "tap"
+            origin.mkdir()
+            tap.mkdir()
+            _git(origin, "init", "--bare", "-b", "main")
+            _git(tap, "init", "-b", "main")
+            _git(tap, "remote", "add", "origin", str(origin))
+            formula = tap / "Formula" / "demo.rb"
+            formula.parent.mkdir(parents=True)
+            formula.write_text('version "1.0.0"\n', encoding="utf-8")
+            _git(tap, "add", ".")
+            _git(tap, "commit", "-m", "initial")
+            _git(tap, "push", "-u", "origin", "main")
+
+            first = homebrew_tap.sync_tap_branch(
+                tap,
+                branch="bump-demo-v1.1.0",
+                title="demo 1.1.0",
+                target_file=formula,
+                updated_content='version "1.1.0"\n',
+            )
+            self.assertTrue(first)
+            head_first = _git(tap, "rev-parse", "HEAD")
+
+            # Re-run with identical content: idempotent no-op, no extra commit.
+            second = homebrew_tap.sync_tap_branch(
+                tap,
+                branch="bump-demo-v1.1.0",
+                title="demo 1.1.0",
+                target_file=formula,
+                updated_content='version "1.1.0"\n',
+            )
+            self.assertFalse(second)
+            self.assertEqual(_git(tap, "rev-parse", "HEAD"), head_first)
+
+            # Retry from main with updated digest on existing remote branch.
+            _git(tap, "checkout", "main")
+            third = homebrew_tap.sync_tap_branch(
+                tap,
+                branch="bump-demo-v1.1.0",
+                title="demo 1.1.0",
+                target_file=formula,
+                updated_content='version "1.1.0"\n# updated\n',
+            )
+            self.assertTrue(third)
+            self.assertIn("# updated", formula.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

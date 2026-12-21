@@ -262,6 +262,115 @@ class TestReleaseCLI(unittest.TestCase):
                     "1.0.1",
                 )
 
+    def test_greenfield_changelog_staged_stale_branch_rejected_and_unreleased_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin = root / "origin.git"
+            repo = root / "repo"
+            origin.mkdir()
+            repo.mkdir()
+            _git(origin, "init", "--bare", "-b", "main")
+            _git(repo, "init", "-b", "main")
+            _git(repo, "remote", "add", "origin", str(origin))
+            _git(repo, "config", "user.name", "Test User")
+            _git(repo, "config", "user.email", "test@example.com")
+            (repo / "VERSION").write_text("0.1.0\n", encoding="utf-8")
+            (repo / ".release-infra.json").write_text(
+                json.dumps(
+                    {
+                        "default_branch": "main",
+                        "mode": "direct",
+                        "changelog": "CHANGELOG.md",
+                        "version_files": [{"path": "VERSION", "type": "plain"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "chore: initial without changelog")
+            _git(repo, "tag", "-a", "v0.1.0", "-m", "v0.1.0")
+            _git(repo, "push", "-u", "origin", "main", "v0.1.0")
+
+            (repo / "app.txt").write_text("hi\n", encoding="utf-8")
+            _git(repo, "add", "app.txt")
+            _git(repo, "commit", "-m", "feat: add app (#1)")
+            sha = _git(repo, "rev-parse", "HEAD")
+            _git(repo, "push", "origin", "main")
+
+            fixture = root / "prs.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "commits": {
+                            sha: {
+                                "number": 1,
+                                "title": "Add app",
+                                "body": "",
+                                "url": "https://github.com/example/demo/pull/1",
+                                "merged": True,
+                                "mergeCommit": {"oid": sha},
+                                "author": {"login": "alice"},
+                                "labels": [{"name": "enhancement"}],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Preview with no version argument renders ## [Unreleased] with no date.
+            prev = subprocess.run(
+                [str(BIN_PREVIEW), "--repo", str(repo), "--pr-fixture", str(fixture)],
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertIn("## [Unreleased]\n", prev.stdout)
+            self.assertNotIn("## [Unreleased] - ", prev.stdout)
+
+            # Greenfield release creates, stages, and commits CHANGELOG.md.
+            rel = subprocess.run(
+                [
+                    str(BIN_RELEASE),
+                    "patch",
+                    "--repo",
+                    str(repo),
+                    "--mode",
+                    "direct",
+                    "--pr-fixture",
+                    str(fixture),
+                    "--timestamp",
+                    "1796126400",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(rel.returncode, 0, msg=f"stdout={rel.stdout}\nstderr={rel.stderr}")
+            self.assertEqual(_git(repo, "status", "--porcelain"), "")
+            committed_files = _git(repo, "show", "--name-only", "--format=", "HEAD")
+            self.assertIn("CHANGELOG.md", committed_files)
+            self.assertIn("VERSION", committed_files)
+
+            # Stale local branch behind origin/main is rejected when fetching.
+            clone2 = root / "clone2"
+            _git(root, "clone", str(origin), str(clone2))
+            _git(clone2, "config", "user.name", "Test User")
+            _git(clone2, "config", "user.email", "test@example.com")
+            (clone2 / "remote-only.txt").write_text("new\n", encoding="utf-8")
+            _git(clone2, "add", "remote-only.txt")
+            _git(clone2, "commit", "-m", "chore: advance origin")
+            _git(clone2, "push", "origin", "main")
+
+            stale = subprocess.run(
+                [str(BIN_RELEASE), "patch", "--repo", str(repo), "--pr-fixture", str(fixture)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn("not synced", stale.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

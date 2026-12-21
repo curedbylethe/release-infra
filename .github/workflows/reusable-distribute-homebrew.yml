@@ -106,7 +106,7 @@ jobs:
         with:
           repository: curedbylethe/release-infra
           ref: ${{ inputs.release_infra_ref }}
-          path: .release-infra-tooling
+          path: tooling
           persist-credentials: false
 
       - name: Checkout tap repository
@@ -153,11 +153,20 @@ jobs:
             sha="$(sha256sum "$RUNNER_TEMP/src.tar.gz" | cut -d' ' -f1)"
             args+=(--url "$url" --sha256 "$sha")
           elif [ "$KIND" = "git-formula" ]; then
-            args+=(--tag "$TAG" --revision "$SOURCE_SHA")
+            peeled="$(git ls-remote --tags "https://github.com/${SOURCE_REPO}.git" "refs/tags/${TAG}^{}" "refs/tags/${TAG}")"
+            rev="$(printf '%s\n' "$peeled" | awk '/\^\{\}$/ {print $1; exit}')"
+            if [ -z "$rev" ]; then
+              rev="$(printf '%s\n' "$peeled" | awk 'NR==1 {print $1}')"
+            fi
+            if [ -z "$rev" ]; then
+              echo "Could not resolve commit SHA for tag ${TAG} in ${SOURCE_REPO}" >&2
+              exit 1
+            fi
+            args+=(--tag "$TAG" --revision "$rev")
           else
             args+=(--checksums checksums/SHA256SUMS)
             [ -n "$ARM_ASSET" ] && args+=(--arm-asset "$ARM_ASSET")
             [ -n "$INTEL_ASSET" ] && args+=(--intel-asset "$INTEL_ASSET")
             [ -n "$SINGLE_ASSET" ] && args+=(--single-asset "$SINGLE_ASSET")
           fi
-          python3 .release-infra-tooling/scripts/release_infra/homebrew_tap.py "${args[@]}"
+          python3 tooling/scripts/release_infra/homebrew_tap.py "${args[@]}"
