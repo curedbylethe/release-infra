@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    uses: curedbylethe/release-infra/.github/workflows/reusable-build-rust.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-build-rust.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     with:
       ref: ${{ github.ref_name }}
       toolchain: "1.98.1"
@@ -36,27 +36,27 @@ jobs:
 
   publish:
     needs: build
-    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     permissions:
       contents: write
       id-token: write
       attestations: write
     with:
       tag: ${{ github.ref_name }}
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
       goreleaser_config: .goreleaser.yaml
       artifact_pattern: release-assets-rust-*
 
   homebrew:
     needs: publish
-    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     with:
       tag: ${{ needs.publish.outputs.tag }}
       tap_repository: owner/homebrew-tap
       kind: cask
       package_name: my-app
       file_path: Casks/my-app.rb
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
       checksums_artifact: ${{ needs.publish.outputs.checksums_artifact }}
       arm_asset: my-app-${{ needs.publish.outputs.version }}-aarch64-apple-darwin.tar.gz
       intel_asset: my-app-${{ needs.publish.outputs.version }}-x86_64-apple-darwin.tar.gz
