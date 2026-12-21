@@ -20,14 +20,14 @@ concurrency:
 
 jobs:
   publish:
-    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     permissions:
       contents: write
       id-token: write
       attestations: write
     with:
       tag: ${{ inputs.tag || github.ref_name }}
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
       goreleaser_config: .goreleaser.yaml
       go_version_file: go.mod
     secrets:
@@ -35,13 +35,13 @@ jobs:
 
   homebrew:
     needs: publish
-    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     with:
       tag: ${{ needs.publish.outputs.tag }}
       tap_repository: owner/homebrew-tap
       kind: tarball-formula
       package_name: mytool
       file_path: Formula/mytool.rb
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     secrets:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

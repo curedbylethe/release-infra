@@ -26,14 +26,14 @@ concurrency:
 jobs:
   prepare:
     if: github.event_name == 'workflow_dispatch'
-    uses: curedbylethe/release-infra/.github/workflows/reusable-prepare-release.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-prepare-release.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     permissions:
       contents: write
       pull-requests: write
     with:
       bump_or_version: ${{ inputs.bump_or_version }}
       mode: pr
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
       dry_run: ${{ inputs.dry_run }}
     secrets:
       RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -55,13 +55,13 @@ jobs:
 
   tag:
     needs: resolve-release-pr
-    uses: curedbylethe/release-infra/.github/workflows/reusable-tag-release.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-tag-release.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     permissions:
       contents: write
     with:
       tag: ${{ needs.resolve-release-pr.outputs.tag }}
       release_commit: ${{ github.event.pull_request.merge_commit_sha }}
       require_release_token: true
-      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      release_infra_ref: d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
     secrets:
       RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
