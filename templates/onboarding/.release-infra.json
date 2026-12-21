@@ -1,0 +1,13 @@
+{
+  "default_branch": "main",
+  "mode": "pr",
+  "changelog": "CHANGELOG.md",
+  "tag_prefix": "v",
+  "unreleased_policy": "fail",
+  "version_files": [
+    {
+      "path": "VERSION",
+      "type": "plain"
+    }
+  ]
+}

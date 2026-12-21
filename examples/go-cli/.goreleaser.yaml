@@ -1,0 +1,71 @@
+# Example GoReleaser v2 OSS configuration for a standard Go CLI.
+# Uses GoReleaser homebrew_casks for prebuilt binaries (brews is deprecated in v2.10+).
+# For source-built bottle Formulas in homebrew-tap, omit homebrew_casks and call
+# reusable-distribute-homebrew.yml with kind: tarball-formula instead.
+version: 2
+
+builds:
+  - id: mycli
+    main: ./cmd/mycli
+    binary: mycli
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+
+homebrew_casks:
+  - name: mycli
+    ids:
+      - default
+    repository:
+      owner: owner
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: owner
+          name: homebrew-tap
+          branch: main
+    commit_author:
+      name: github-actions[bot]
+      email: 4189824+github-actions[bot]@users.noreply.github.com
+    homepage: https://github.com/owner/mycli
+    description: Example Go CLI distributed via GoReleaser OSS
+    license: MIT

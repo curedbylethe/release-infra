@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to retry publishing (for example v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      goreleaser_config: .goreleaser.yaml
+      go_version_file: go.mod
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  homebrew:
+    needs: publish
+    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+      tap_repository: owner/homebrew-tap
+      kind: tarball-formula
+      package_name: mytool
+      file_path: Formula/mytool.rb
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      checksums_artifact: ${{ needs.publish.outputs.checksums_artifact }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -1,0 +1,24 @@
+# GoReleaser v2 OSS publisher for native multi-OS Rust workspace builds.
+# Compiles natively on Linux/macOS/Windows runners via reusable-build-rust.yml,
+# stages archives into RELEASE_STAGE_DIR, and publishes solely via GoReleaser.
+version: 2
+
+builds:
+  - skip: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+  extra_files:
+    - glob: '{{ if .Env.RELEASE_STAGE_DIR }}{{ .Env.RELEASE_STAGE_DIR }}{{ else }}./dist-stage{{ end }}/*'

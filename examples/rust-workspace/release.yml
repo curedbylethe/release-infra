@@ -1,0 +1,64 @@
+name: Release Rust Workspace
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: curedbylethe/release-infra/.github/workflows/reusable-build-rust.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    with:
+      ref: ${{ github.ref_name }}
+      toolchain: "1.98.1"
+      matrix_json: |
+        [
+          {"runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","container":"ubuntu:22.04","apt_packages":"git curl ca-certificates build-essential pkg-config"},
+          {"runner":"macos-15","target":"aarch64-apple-darwin"},
+          {"runner":"macos-15-intel","target":"x86_64-apple-darwin"}
+        ]
+      build_command: |
+        set -euo pipefail
+        ver="${RELEASE_TAG#v}"
+        cargo build --release --locked --target "$TARGET"
+        mkdir -p dist
+        tar -czf "dist/my-app-${ver}-${TARGET}.tar.gz" -C "target/${TARGET}/release" my-app
+    secrets:
+      BUILD_SECRET_1: ${{ secrets.BUILD_SECRET_1 }}
+      BUILD_SECRET_2: ${{ secrets.BUILD_SECRET_2 }}
+
+  publish:
+    needs: build
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ github.ref_name }}
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      goreleaser_config: .goreleaser.yaml
+      artifact_pattern: release-assets-rust-*
+
+  homebrew:
+    needs: publish
+    uses: curedbylethe/release-infra/.github/workflows/reusable-distribute-homebrew.yml@d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+      tap_repository: owner/homebrew-tap
+      kind: cask
+      package_name: my-app
+      file_path: Casks/my-app.rb
+      release_infra_ref: d2cecb42e652bef3ef0c2ff04a1bf776651c1eff # pin to merged release-infra SHA
+      checksums_artifact: ${{ needs.publish.outputs.checksums_artifact }}
+      arm_asset: my-app-${{ needs.publish.outputs.version }}-aarch64-apple-darwin.tar.gz
+      intel_asset: my-app-${{ needs.publish.outputs.version }}-x86_64-apple-darwin.tar.gz
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
