@@ -1,0 +1,14 @@
+{
+  "name": "@curedbylethe/release-infra",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned release-it tooling for centralized reusable release infrastructure.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@release-it/bumper": "8.0.1",
+    "release-it": "21.3.0"
+  }
+}
