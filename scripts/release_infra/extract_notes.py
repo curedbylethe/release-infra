@@ -8,6 +8,12 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
+
+from release_infra.pr_context import _markdown_lines  # noqa: E402
+
 HEADING_RE = re.compile(
     r"^##[ \t]+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?=[ \t\r]|$)[^\r\n]*",
     re.MULTILINE,
@@ -26,23 +32,26 @@ def normalize_version(version: str) -> str:
 
 def extract_release_notes(changelog_text: str, version: str) -> str:
     target = normalize_version(version)
-    matches = list(HEADING_RE.finditer(changelog_text))
-    target_idx: int | None = None
-    for idx, match in enumerate(matches):
-        if match.group(1) == target:
-            target_idx = idx
-            break
-    if target_idx is None:
+    lines = list(_markdown_lines(changelog_text))
+    start = None
+    end = len(lines)
+    for idx, (line, in_fence) in enumerate(lines):
+        heading = None if in_fence else HEADING_RE.match(line)
+        if heading:
+            if start is not None:
+                end = idx
+                break
+            if heading.group(1) == target:
+                start = idx + 1
+    if start is None:
         raise ExtractError(f"Version {target} not found in CHANGELOG.md.")
 
-    start = matches[target_idx].end()
-    end = matches[target_idx + 1].start() if target_idx + 1 < len(matches) else len(changelog_text)
-    body = changelog_text[start:end].strip()
-
-    # Strip bottom link definitions if this was the last section; we re-append only referenced ones.
-    all_defs = {m.group(1).lower(): m.group(0) for m in LINK_DEF_RE.finditer(changelog_text)}
-    body_lines = [ln for ln in body.splitlines() if not LINK_DEF_RE.match(ln)]
-    body_clean = "\n".join(body_lines).strip()
+    # Re-append only referenced link definitions outside code fences.
+    definitions = "\n".join("" if in_fence else line for line, in_fence in lines)
+    all_defs = {m.group(1).lower(): m.group(0) for m in LINK_DEF_RE.finditer(definitions)}
+    body_clean = "\n".join(
+        line for line, in_fence in lines[start:end] if in_fence or not LINK_DEF_RE.match(line)
+    ).strip()
     if not body_clean:
         raise ExtractError(f"Release notes section for version {target} is empty.")
 

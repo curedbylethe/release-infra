@@ -54,6 +54,8 @@ The underlying CLI in [`bin/release`](bin/release) and [`bin/release-preview`](b
 
 Dry runs check the remote branch and tags without fetching. Fetch first if the local branch or tags are stale.
 
+After GoReleaser publishes, the finalization job downloads the published checksums for attestation and distribution. See [release recovery](docs/security-and-operations.md#partial-failure-recovery-runbooks).
+
 ## Repository onboarding overview
 
 1. Add `.release-infra.json` and `.release-it.json` from [`templates/onboarding/`](templates/onboarding/).

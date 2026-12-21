@@ -279,6 +279,11 @@ class TestGoReleaserAndHomebrew(unittest.TestCase):
             '  end\n'
             'end\n'
         )
+        for digests in ({"arm_sha256": arm_sha}, {"intel_sha256": intel_sha}, {"sha256": arm_sha}):
+            with self.subTest(digests=digests), self.assertRaises(homebrew_tap.TapError):
+                homebrew_tap.update_cask(cask, version="1.1.0", **digests)
+        single_cask = f'  version "1.0.0"\n  sha256 "{"0" * 64}"\n'
+        self.assertIn(arm_sha, homebrew_tap.update_cask(single_cask, version="1.1.0", sha256=arm_sha))
         cout = homebrew_tap.update_cask(cask, version="1.1.0", arm_sha256=arm_sha, intel_sha256=intel_sha)
         self.assertEqual(
             cout,

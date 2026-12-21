@@ -62,16 +62,16 @@ jobs:
         shell: bash
         run: ${{ inputs.test_command }}
 
-      - name: Pack npm tarball into dist
+      - name: Pack npm tarball
         run: |
           set -eu
-          mkdir -p dist
-          npm pack --pack-destination dist
+          mkdir -p "$RUNNER_TEMP/npm-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-pack"
 
       - name: Upload packed Node.js artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact_name }}
-          path: dist/*
+          path: ${{ runner.temp }}/npm-pack/*.tgz
           if-no-files-found: error
           retention-days: 7

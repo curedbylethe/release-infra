@@ -127,12 +127,19 @@ def update_cask(
     if ver_count != 1:
         raise TapError("Cask missing version line.")
 
+    arm_entry = r'(sha256\s+arm:\s+")[0-9a-fA-F]{64}(")'
+    intel_entry = r'(intel:\s+")[0-9a-fA-F]{64}(")'
+    if re.search(arm_entry, content) and not arm_sha256:
+        raise TapError("Cask requires --arm-sha256.")
+    if re.search(intel_entry, content) and not intel_sha256:
+        raise TapError("Cask requires --intel-sha256.")
+
     if arm_sha256 or intel_sha256:
         if arm_sha256:
             if not re.fullmatch(r"[0-9a-fA-F]{64}", arm_sha256):
                 raise TapError(f"Invalid arm SHA-256: '{arm_sha256}'")
             updated, count = re.subn(
-                r'(sha256\s+arm:\s+")[0-9a-fA-F]{64}(")',
+                arm_entry,
                 lambda m: f"{m.group(1)}{arm_sha256.lower()}{m.group(2)}",
                 updated,
                 count=1,
@@ -143,7 +150,7 @@ def update_cask(
             if not re.fullmatch(r"[0-9a-fA-F]{64}", intel_sha256):
                 raise TapError(f"Invalid intel SHA-256: '{intel_sha256}'")
             updated, count = re.subn(
-                r'(intel:\s+")[0-9a-fA-F]{64}(")',
+                intel_entry,
                 lambda m: f"{m.group(1)}{intel_sha256.lower()}{m.group(2)}",
                 updated,
                 count=1,
