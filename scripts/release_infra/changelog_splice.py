@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Splice a rendered version section into CHANGELOG.md while preserving existing history."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+VERSION_HEADING_RE = re.compile(r"^##\s+\[?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s|$)", re.MULTILINE)
+UNRELEASED_HEADING_RE = re.compile(r"^##\s+\[Unreleased\]\s*$", re.MULTILINE | re.IGNORECASE)
+ANY_H2_RE = re.compile(r"^##\s+", re.MULTILINE)
+DEFAULT_HEADER = """# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+"""
+
+
+class SpliceError(RuntimeError):
+    """Raised when splicing a changelog section would corrupt or duplicate history."""
+
+
+def normalize_version(version: str) -> str:
+    return version.strip().removeprefix("v")
+
+
+def find_existing_version(text: str, version: str) -> bool:
+    target = normalize_version(version)
+    return any(m.group(1) == target for m in VERSION_HEADING_RE.finditer(text))
+
+
+def _unreleased_bounds(text: str) -> tuple[int, int, int] | None:
+    m = UNRELEASED_HEADING_RE.search(text)
+    if not m:
+        return None
+    body_start = m.end()
+    next_h2 = ANY_H2_RE.search(text, body_start)
+    body_end = next_h2.start() if next_h2 else len(text)
+    return m.start(), body_start, body_end
+
+
+def splice_changelog(
+    existing: str,
+    section: str,
+    version: str,
+    *,
+    unreleased_policy: str = "fail",
+) -> str:
+    if unreleased_policy not in {"fail", "keep", "absorb"}:
+        raise SpliceError(f"Unknown unreleased_policy: {unreleased_policy}")
+    target = normalize_version(version)
+    clean_section = section.strip() + "\n"
+    if not clean_section.startswith("## "):
+        raise SpliceError("Rendered section must start with a level-2 Markdown heading ('## ').")
+
+    if not existing.strip():
+        return DEFAULT_HEADER + "\n" + clean_section
+
+    if find_existing_version(existing, target):
+        raise SpliceError(f"Version {target} already exists in CHANGELOG.md.")
+
+    bounds = _unreleased_bounds(existing)
+    if bounds is not None:
+        heading_start, body_start, body_end = bounds
+        unreleased_body = existing[body_start:body_end].strip()
+        prefix = existing[:body_start]
+        suffix = existing[body_end:]
+
+        if unreleased_body:
+            if unreleased_policy == "fail":
+                raise SpliceError(
+                    "Manual content exists under '## [Unreleased]'. "
+                    "Pass --keep-unreleased or --absorb-unreleased explicitly."
+                )
+            if unreleased_policy == "keep":
+                rebuilt_prefix = prefix + "\n\n" + unreleased_body + "\n\n"
+                return rebuilt_prefix + clean_section + ("\n" + suffix.lstrip("\n") if suffix.strip() else suffix)
+            # absorb: fold manual bullets under ### Notes before the next heading
+            merged_section = clean_section.rstrip("\n") + "\n\n### Notes\n\n" + unreleased_body + "\n"
+            return prefix + "\n\n" + merged_section + ("\n" + suffix.lstrip("\n") if suffix.strip() else suffix)
+
+        tail = suffix.lstrip("\n")
+        return prefix + "\n\n" + clean_section + ("\n" + tail if tail else "")
+
+    first_ver = VERSION_HEADING_RE.search(existing)
+    if first_ver is not None:
+        at = first_ver.start()
+        head = existing[:at]
+        tail = existing[at:]
+        sep = "" if head.endswith("\n\n") else ("\n" if head.endswith("\n") else "\n\n")
+        return head + sep + clean_section + "\n" + tail
+
+    # No [Unreleased] and no version headings: append after existing header/intro.
+    sep = "" if existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+    return existing + sep + clean_section
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Splice a release section into CHANGELOG.md safely.")
+    parser.add_argument("changelog", type=Path)
+    parser.add_argument("section", type=Path)
+    parser.add_argument("--version", required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--keep-unreleased", action="store_true")
+    mode.add_argument("--absorb-unreleased", action="store_true")
+    args = parser.parse_args(argv)
+
+    policy = "keep" if args.keep_unreleased else ("absorb" if args.absorb_unreleased else "fail")
+    existing = args.changelog.read_text(encoding="utf-8") if args.changelog.exists() else ""
+    section = args.section.read_text(encoding="utf-8")
+    try:
+        updated = splice_changelog(existing, section, args.version, unreleased_policy=policy)
+    except SpliceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    args.changelog.write_text(updated, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
