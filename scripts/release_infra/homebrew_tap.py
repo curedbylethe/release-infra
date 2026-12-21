@@ -127,36 +127,28 @@ def update_cask(
     if ver_count != 1:
         raise TapError("Cask missing version line.")
 
-    arm_entry = r'(sha256\s+arm:\s+")[0-9a-fA-F]{64}(")'
-    intel_entry = r'(intel:\s+")[0-9a-fA-F]{64}(")'
-    if re.search(arm_entry, content) and not arm_sha256:
-        raise TapError("Cask requires --arm-sha256.")
-    if re.search(intel_entry, content) and not intel_sha256:
-        raise TapError("Cask requires --intel-sha256.")
-
-    if arm_sha256 or intel_sha256:
-        if arm_sha256:
-            if not re.fullmatch(r"[0-9a-fA-F]{64}", arm_sha256):
-                raise TapError(f"Invalid arm SHA-256: '{arm_sha256}'")
-            updated, count = re.subn(
-                arm_entry,
-                lambda m: f"{m.group(1)}{arm_sha256.lower()}{m.group(2)}",
-                updated,
-                count=1,
-            )
+    declaration = re.search(
+        r'^[ \t]*sha256[ \t]+(?:arm|intel):[ \t]*"[^"\r\n]+"'
+        r'(?:,\s*(?:arm|intel):[ \t]*"[^"\r\n]+")*',
+        updated,
+        re.MULTILINE,
+    )
+    if declaration:
+        checksums = declaration.group()
+        for arch, digest in (("arm", arm_sha256), ("intel", intel_sha256)):
+            entry = rf'({arch}:[ \t]*")[^"\r\n]+(")'
+            if not digest:
+                if re.search(entry, checksums):
+                    raise TapError(f"Cask requires --{arch}-sha256.")
+                continue
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                raise TapError(f"Invalid {arch} SHA-256: '{digest}'")
+            checksums, count = re.subn(entry, lambda m: f"{m[1]}{digest.lower()}{m[2]}", checksums)
             if count != 1:
-                raise TapError("Cask missing 'sha256 arm:' entry.")
-        if intel_sha256:
-            if not re.fullmatch(r"[0-9a-fA-F]{64}", intel_sha256):
-                raise TapError(f"Invalid intel SHA-256: '{intel_sha256}'")
-            updated, count = re.subn(
-                intel_entry,
-                lambda m: f"{m.group(1)}{intel_sha256.lower()}{m.group(2)}",
-                updated,
-                count=1,
-            )
-            if count != 1:
-                raise TapError("Cask missing 'intel:' SHA-256 entry.")
+                raise TapError(f"Cask requires exactly one '{arch}:' SHA-256 entry.")
+        updated = updated[:declaration.start()] + checksums + updated[declaration.end():]
+    elif arm_sha256 or intel_sha256:
+        raise TapError("Cask missing an architecture checksum declaration.")
     elif sha256:
         if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
             raise TapError(f"Invalid SHA-256: '{sha256}'")

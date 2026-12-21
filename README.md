@@ -63,7 +63,7 @@ After GoReleaser publishes, the finalization job downloads the published checksu
 3. Copy a matching `.goreleaser.yaml` from [`examples/`](examples/).
 4. Append the two sections in [`templates/agents/workflow-release-sections.md`](templates/agents/workflow-release-sections.md) to the consumer repository's `.agents/workflow.md`.
 
-See [docs/onboarding-guide.md](docs/onboarding-guide.md) for the full procedure and `CHANGELOG.md` history preservation rules.
+See [the onboarding guide](docs/onboarding-guide.md) for the full procedure and how release preparation preserves fenced examples in `CHANGELOG.md`.
 
 ## Documentation
 
