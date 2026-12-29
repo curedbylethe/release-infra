@@ -75,7 +75,7 @@ jobs:
             -exec node release-infra-checker/scripts/check-workflow-pins.mjs {} +
 ```
 
-The job needs read access to check out the consumer and network access to the public GitHub repository and npm registry. It requires neither an upstream token nor write permissions. The checker fetches the complete history of release-infra's remote default branch into a temporary directory. The consumer checkout may be shallow. The checker accepts the default branch tip and its ancestors, verifies the referenced workflow file at each pin, and checks that tooling inputs match. A failed fetch or incomplete history fails the job with a verification error. Retry such a failure once read access or upstream availability is restored.
+The job needs read access to check out the consumer and network access to the public GitHub repository and npm registry. It requires neither an upstream token nor write permissions. The checker fetches the complete history of release-infra's remote default branch into a temporary directory. The consumer checkout may be shallow. The checker accepts the default branch tip and its ancestors, verifies that each pinned workflow declares `workflow_call`, and checks that tooling inputs match. A failed fetch or incomplete history fails the job with a verification error. Retry such a failure once read access or upstream availability is restored.
 
 ## 4. Configure repository secrets and tap settings
 

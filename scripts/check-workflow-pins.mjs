@@ -90,7 +90,16 @@ export function validatePins(files, upstream = upstreamUrl) {
         }
 
         const called = parseWorkflow(git(repo, 'show', `${sha}:${path}`));
-        const settings = called.on?.workflow_call?.inputs?.release_infra_ref;
+        const events = called.on;
+        const reusable = events === 'workflow_call' ||
+          (Array.isArray(events) && events.includes('workflow_call')) ||
+          Object.hasOwn(events ?? {}, 'workflow_call');
+        if (!reusable) {
+          errors.push(`${location}: pinned workflow does not declare workflow_call. Choose a reusable workflow at a merged SHA.`);
+          continue;
+        }
+
+        const settings = events?.workflow_call?.inputs?.release_infra_ref;
         if (settings?.required === 'true' && input === undefined) {
           errors.push(`${location}: add the required release_infra_ref input with the same SHA as uses.`);
         }
