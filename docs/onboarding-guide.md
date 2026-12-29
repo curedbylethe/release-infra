@@ -42,7 +42,40 @@ Duplicate version headings fail closed. `scripts/release_infra/extract_notes.py`
    - `examples/node-package/` — Node.js build/`npm pack` + GoReleaser prebuilt publishing + OIDC npm publish.
 2. Add `.github/workflows/release.yml` modeled on the matching example `release.yml` or [`templates/onboarding/release-caller.yml`](../templates/onboarding/release-caller.yml).
 3. For protected branches, add `.github/workflows/release-prep.yml` modeled on [`templates/onboarding/release-prep-caller.yml`](../templates/onboarding/release-prep-caller.yml). Set the scoped `RELEASE_TOKEN` described in [Security and operations](security-and-operations.md#avoiding-the-github_token-anti-recursion-trap) so the tag push runs the selected `release.yml`.
-4. To upgrade the supplied `curedbylethe/release-infra` pin, update both the reusable workflow reference and its `release_infra_ref` input to the same commit SHA.
+4. To upgrade a `curedbylethe/release-infra` pin, choose a full commit SHA on the upstream default branch that contains the desired workflow. Update the workflow reference and its `release_infra_ref` input, where used, to the same SHA.
+
+### Validate workflow pins in pull requests
+
+Run a regular PR job that checks out the consumer and a trusted, merged release-infra revision containing the checker. Replace `CHECKER_COMMIT_SHA` with the full SHA of that revision, independently of the pins being validated. Require this job before merging caller changes. It reads the workflow files without invoking them.
+
+```yaml
+name: Release workflow pins
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  workflow-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: CHECKER_COMMIT_SHA
+          path: release-infra-checker
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --prefix release-infra-checker
+      - run: |
+          find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) \
+            -exec node release-infra-checker/scripts/check-workflow-pins.mjs {} +
+```
+
+The job needs read access to check out the consumer and network access to the public GitHub repository and npm registry. It requires neither an upstream token nor write permissions. The checker fetches the complete history of release-infra's remote default branch into a temporary directory. The consumer checkout may be shallow. The checker accepts the default branch tip and its ancestors, verifies the referenced workflow file at each pin, and checks that tooling inputs match. A failed fetch or incomplete history fails the job with a verification error. Retry such a failure once read access or upstream availability is restored.
 
 ## 4. Configure repository secrets and tap settings
 

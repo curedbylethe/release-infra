@@ -13,6 +13,8 @@ This repository uses the centralized `curedbylethe/release-infra` pipeline with 
 - **GoReleaser:** Sole publisher of GitHub Releases, checksums (`SHA256SUMS`), and GoReleaser-managed cask artifacts. Do not call `gh release create` or `gh release edit` to publish releases.
 - **GitHub Actions:** Orchestrates validation, native language builds, smoke tests, GoReleaser publishing, and downstream distribution (Homebrew Formula/Cask tap PRs, npm OIDC publishing).
 
+Use full commit SHAs from the release-infra default branch for reusable workflows. Keep each `release_infra_ref` input aligned with its workflow SHA and require the workflow pin check in pull requests that update caller files.
+
 ### Maintainer release commands
 
 - Preview unreleased changes without modifying repository state: `release-preview` (or `release-preview patch|minor|major|<version>`).
