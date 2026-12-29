@@ -30,6 +30,9 @@ test('validate caller pins using the upstream default branch graph', (t) => {
   mkdirSync(join(upstream, '.github/workflows'), { recursive: true });
   writeFileSync(join(upstream, '.github/workflows/reusable.yml'),
     'on: {workflow_call: {inputs: {release_infra_ref: {required: true, type: string}}}}\n');
+  writeFileSync(join(upstream, '.github/workflows/ci.yml'), 'on: [push, pull_request]\n');
+  writeFileSync(join(upstream, '.github/workflows/scalar.yml'), 'on: workflow_call\n');
+  writeFileSync(join(upstream, '.github/workflows/list.yml'), 'on: [push, workflow_call]\n');
   const ancestor = commit('Add reusable workflow');
   git('switch', '--quiet', '-c', 'diverged');
   const divergent = commit('Off default branch');
@@ -40,8 +43,8 @@ test('validate caller pins using the upstream default branch graph', (t) => {
   git('switch', '--quiet', 'trunk');
 
   const file = join(root, 'caller.yaml');
-  const reference = 'curedbylethe/release-infra/.github/workflows/reusable.yml';
-  const caller = (pin, input = pin) => {
+  const caller = (pin, input = pin, workflow = 'reusable.yml') => {
+    const reference = `curedbylethe/release-infra/.github/workflows/${workflow}`;
     const withInput = input === null ? '' : `, with: {release_infra_ref: "${input}"}`;
     // Exercise flow mappings and quoted keys in addition to the shipped block-style callers.
     writeFileSync(file, `jobs: {release: {"uses": "${reference}@${pin}"${withInput}}}\n`);
@@ -59,6 +62,13 @@ test('validate caller pins using the upstream default branch graph', (t) => {
     assert.ok(errors[0].includes(pin));
     assert.ok(errors[0].includes(file));
   }
+
+  for (const workflow of ['scalar.yml', 'list.yml']) {
+    caller(tip, null, workflow);
+    assert.deepEqual(validatePins([file], upstream), { checked: 1, errors: [] });
+  }
+  caller(tip, null, 'ci.yml');
+  assert.match(validatePins([file], upstream).errors[0], /does not declare workflow_call/);
 
   caller(withoutWorkflow);
   assert.match(validatePins([file], upstream).errors[0], /workflow file is missing/);
