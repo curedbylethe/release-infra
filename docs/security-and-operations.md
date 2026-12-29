@@ -75,7 +75,7 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 ## Pinning policy
 
 - Pin every third-party GitHub Action in `.github/workflows/*.yml`, `templates/`, and `examples/` to a full 40-hex commit SHA with a `# vX.Y.Z` comment.
-- Pin downstream caller references (`uses: curedbylethe/release-infra/...` and `release_infra_ref`) to a full 40-hex commit SHA.
+- Pin downstream caller references (`uses: curedbylethe/release-infra/...` and `release_infra_ref`) to the same full 40-hex commit SHA on the release-infra default branch. Run the [PR pin check](onboarding-guide.md#validate-workflow-pins-in-pull-requests) to verify ancestry, workflow presence, and input alignment.
 - Pin `release-it` (`21.3.0`) and `@release-it/bumper` (`8.0.1`) to exact versions in `package.json` and `package-lock.json`.
 - Pin `git-cliff` (`2.14.2`) and `goreleaser` (`v2.20.6`) in CI workflows.
 - `tests/test_examples_and_templates.py` enforces full 40-hex SHA pinning and blocks `gh release create` / `gh release edit` across all workflows.

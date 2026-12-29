@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    uses: curedbylethe/release-infra/.github/workflows/reusable-build-go.yml@d728aa40a0a92f929e32dfe8aab1468ebe69d827 # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-build-go.yml@3706a3f4c7e9c432612aa397995cc427269566e7 # pin to merged release-infra SHA
     with:
       ref: ${{ github.ref_name }}
       build_command: |
@@ -27,13 +27,13 @@ jobs:
 
   publish:
     needs: build
-    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@c0fa5d9efd75902036285349ab0f1dc559aff9a7 # pin to merged release-infra SHA
+    uses: curedbylethe/release-infra/.github/workflows/reusable-publish-goreleaser.yml@3706a3f4c7e9c432612aa397995cc427269566e7 # pin to merged release-infra SHA
     permissions:
       contents: write
       id-token: write
       attestations: write
     with:
       tag: ${{ github.ref_name }}
-      release_infra_ref: c0fa5d9efd75902036285349ab0f1dc559aff9a7 # pin to merged release-infra SHA
+      release_infra_ref: 3706a3f4c7e9c432612aa397995cc427269566e7 # pin to merged release-infra SHA
       goreleaser_config: .goreleaser.yaml
       artifact_pattern: release-assets-go

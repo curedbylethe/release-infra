@@ -59,9 +59,11 @@ After GoReleaser publishes, the finalization job downloads the published checksu
 ## Repository onboarding overview
 
 1. Add `.release-infra.json` and `.release-it.json` from [`templates/onboarding/`](templates/onboarding/).
-2. Add caller workflows modeled on [`templates/onboarding/release-caller.yml`](templates/onboarding/release-caller.yml) and [`templates/onboarding/release-prep-caller.yml`](templates/onboarding/release-prep-caller.yml), pinned to a commit SHA of this repository.
+2. Add caller workflows modeled on [`templates/onboarding/release-caller.yml`](templates/onboarding/release-caller.yml) and [`templates/onboarding/release-prep-caller.yml`](templates/onboarding/release-prep-caller.yml), pinned to a commit SHA on this repository’s default branch.
 3. Copy a matching `.goreleaser.yaml` from [`examples/`](examples/).
 4. Append the two sections in [`templates/agents/workflow-release-sections.md`](templates/agents/workflow-release-sections.md) to the consumer repository's `.agents/workflow.md`.
+
+Enable the [workflow pin check](docs/onboarding-guide.md#validate-workflow-pins-in-pull-requests) in consumer PR CI before the caller workflows are used.
 
 See [the onboarding guide](docs/onboarding-guide.md) for the full procedure and how release preparation preserves fenced examples in `CHANGELOG.md`.
 

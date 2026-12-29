@@ -7,6 +7,9 @@ cd "$REPO_ROOT"
 echo "==> Python unit and integration tests"
 python3 -m unittest discover -s tests -v
 
+echo "==> Workflow pin policy tests"
+node --test tests/workflow-pins.test.mjs
+
 echo "==> Shell script lint (shellcheck)"
 shellcheck bin/release bin/release-preview scripts/verify.sh
 
