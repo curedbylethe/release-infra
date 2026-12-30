@@ -134,7 +134,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           winget validate --manifest manifests
+          if ($LASTEXITCODE -ne 0) { throw "winget validate exited $LASTEXITCODE" }
           $arch = $env:PROCESSOR_ARCHITECTURE
           $expected = if ($arch -eq 'ARM64') { 'arm64' } else { 'x64' }
           $installer = Get-ChildItem manifests/*.installer.yaml | Select-Object -First 1

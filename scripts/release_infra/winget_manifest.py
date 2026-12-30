@@ -141,7 +141,6 @@ def build_manifests(
     version_text = "\n".join(
         [
             HEADER.rstrip(),
-            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{MANIFEST_VERSION}.schema.json",
             f"PackageIdentifier: {package_identifier}",
             f"PackageVersion: {ver}",
             f"DefaultLocale: {default_locale}",
@@ -153,7 +152,6 @@ def build_manifests(
     installer_text = "\n".join(
         [
             HEADER.rstrip(),
-            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{MANIFEST_VERSION}.schema.json",
             f"PackageIdentifier: {package_identifier}",
             f"PackageVersion: {ver}",
             f"InstallerLocale: {default_locale}",
@@ -167,7 +165,6 @@ def build_manifests(
     )
     locale_lines = [
         HEADER.rstrip(),
-        f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{MANIFEST_VERSION}.schema.json",
         f"PackageIdentifier: {package_identifier}",
         f"PackageVersion: {ver}",
         f"PackageLocale: {default_locale}",
