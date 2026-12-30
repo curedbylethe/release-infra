@@ -70,6 +70,7 @@ See [the onboarding guide](docs/onboarding-guide.md) for the full procedure and 
 - [Architecture](docs/architecture.md) — system design, verified tool boundaries, GoReleaser OSS vs Pro matrix, and architectural decisions.
 - [PR metadata contract](docs/pr-metadata-contract.md) — PR titles, body sections, labels, breaking changes, migration notes, exclusions, and edge-case rules.
 - [Security and operations](docs/security-and-operations.md) — protected branches, concurrency, credentials, cross-repo tap permissions, safe retries, and recovery runbooks.
+- [WinGet distribution](docs/winget-distribution.md) — portable-ZIP manifests to microsoft/winget-pkgs via a maintainer fork, one-time setup, adoption, and troubleshooting.
 - [Onboarding guide](docs/onboarding-guide.md) — step-by-step onboarding, developer CLI setup, and `.agents/workflow.md` integration.
 - [Consumer onboarding evaluation](docs/consumer-onboarding-evaluation.md) — read-only assessment of Engentic, Hypomnema, Poros, Televim, and Booxd.
 

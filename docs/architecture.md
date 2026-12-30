@@ -47,6 +47,7 @@ sequenceDiagram
 | `homebrew_casks` (standard PR mode) | Supported | `examples/go-cli/.goreleaser.yaml` (`repository.pull_request`) |
 | `homebrew_casks.alternative_names` / `.app` | Pro-only | Not used |
 | `brews` (Formula generator) | Deprecated | Replaced by `scripts/release_infra/homebrew_tap.py` |
+| `winget` pipe (portable zip/binary) | Supported (MSI/NSIS modes are Pro-only) | Not used in the release path; `scripts/release_infra/winget_manifest.py` + `reusable-distribute-winget.yml` submit independently after publish so WinGet failures never invalidate a published release |
 | `builder: prebuilt` | Pro-only | Replaced by `builds: [{ skip: true }]` plus `checksum.extra_files` and `release.extra_files` |
 | Native macOS `notarize` and `app_bundles` | Pro-only | Handled on macOS runners in `.github/workflows/reusable-build-swift.yml` |
 | Rust native matrix with system deps/secrets | Partial (`zigbuild`/`cross`) | Handled on native runners in `.github/workflows/reusable-build-rust.yml` |
@@ -64,6 +65,7 @@ Reusable workflows check out the caller repository into `repo/` and `curedbyleth
 | `D-3` | Support both GoReleaser OSS `homebrew_casks` and `scripts/release_infra/homebrew_tap.py` for source-tarball formulas, git-tag formulas, and multi-arch casks compatible with `homebrew-tap`. |
 | `D-4` | Support `--mode pr` (protected branches) and `--mode direct`, chaining `reusable-tag-release.yml` outputs directly into publishing to avoid `GITHUB_TOKEN` anti-recursion limits. |
 | `D-5` | Implement a shell-independent Python 3 stdlib CLI (`bin/release`, `bin/release-preview`) wrapping exact-pinned `release-it@21.3.0`, with optional `shell/release.zsh` helpers. |
+| `D-6` | Distribute to WinGet as portable zips only, via a separate post-publish reusable workflow and stdlib manifest generator submitting PRs to microsoft/winget-pkgs through a maintainer fork (not GoReleaser's in-release `winget` pipe), keeping winget-pkgs approval independent of release completion. |
 
 ## Core modules
 
@@ -74,3 +76,4 @@ Reusable workflows check out the caller repository into `repo/` and `curedbyleth
 - `scripts/release_infra/cli.py` — implements `preview` and `release` subcommands and enforces separation-of-concerns overrides on `release-it`.
 - `scripts/release_infra/release_guard.py` — validates tag syntax, ancestry, version files, changelog presence, and remote release state.
 - `scripts/release_infra/homebrew_tap.py` — updates tarball formulas, git-tag formulas, and casks idempotently while stripping stale `bottle do` blocks.
+- `scripts/release_infra/winget_manifest.py` — generates, validates, and submits portable-ZIP WinGet manifests to a winget-pkgs fork idempotently. See [WinGet distribution](winget-distribution.md).

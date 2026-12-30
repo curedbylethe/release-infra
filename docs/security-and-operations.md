@@ -33,14 +33,16 @@ Every workflow sets top-level `permissions: contents: read`, uses `persist-crede
 | `reusable-publish-goreleaser.yml` | `contents: write`, `id-token: write`, `attestations: write` | `HOMEBREW_TAP_TOKEN` (only when GoReleaser `homebrew_casks` pushes directly) |
 | `reusable-distribute-homebrew.yml` | `contents: read` | `TAP_APP_ID` + `TAP_APP_PRIVATE_KEY` (preferred short-lived token) or `HOMEBREW_TAP_TOKEN` (fine-grained PAT scoped to tap repo: `Contents: write`, `Pull requests: write`) |
 | `reusable-distribute-npm.yml` | `contents: read`, `id-token: write` | None with OIDC trusted publishing (`use_oidc: true`, default `node_version: "24"` / npm >= 11.5.1; first-time packages need one initial publish before enabling Trusted Publishers), or `NPM_TOKEN` when `use_oidc: false` |
+| `reusable-distribute-winget.yml` | `contents: read` | `WINGET_FORK_TOKEN` (fine-grained PAT scoped to the winget-pkgs fork: `Contents: write`, `Pull requests: write`) or `WINGET_APP_ID` + `WINGET_APP_PRIVATE_KEY` (App installed on the fork) |
 
-If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-distribute-homebrew.yml` skips tap PR creation with a diagnostic message instead of failing the published release.
+If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-distribute-homebrew.yml` skips tap PR creation with a diagnostic message instead of failing the published release. Likewise, if neither fork credential is configured, `reusable-distribute-winget.yml` skips WinGet manifest submission with a diagnostic instead of failing the published release.
 
 ## Concurrency and duplicate-release prevention
 
 - Prepare and tag workflows serialize per repository (`cancel-in-progress: false`).
 - Publish workflows serialize per repository and tag (`cancel-in-progress: false`).
 - Homebrew updates serialize per tap repository and package (`cancel-in-progress: false`).
+- WinGet submissions serialize per fork repository and package identifier (`cancel-in-progress: false`).
 - `scripts/release_infra/release_guard.py` queries the GitHub Releases API (`GET /repos/{owner}/{repo}/releases/tags/{tag}`) before GoReleaser runs:
   - HTTP `404` (`absent_or_draft`): GitHub returns `404` for both absent and draft releases; safe to proceed because GoReleaser sets `replace_existing_draft: true` and `replace_existing_artifacts: true`.
   - Existing published release (`draft: false`): fails closed to prevent overwriting immutable release assets.
@@ -66,6 +68,12 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 1. Do not delete or recreate the published GitHub Release.
 2. Fix the tap credential or formula error. A cask with architecture-specific checksums needs a digest for each declared architecture. The checksum declaration accepts either key order and allows Ruby comments between entries.
 3. Re-run only the `homebrew` job in GitHub Actions. `homebrew_tap.py` fetches and checks out any existing `bump-<name>-v<version>` branch before writing the updated file and reuses any existing open PR.
+
+### GitHub Release published, WinGet manifest PR failed
+
+1. Do not delete or recreate the published GitHub Release; winget-pkgs approval is independent of release completion.
+2. Fix the fork credential, asset name, or locale-field error (see [WinGet distribution](winget-distribution.md#troubleshooting)). A declared asset must be a `.zip` present in `SHA256SUMS`.
+3. Re-run only the `winget` job. `winget_manifest.py` reuses any existing `winget-<package>-v<version>` branch and open PR, and is a no-op when the manifests are unchanged.
 
 ### GitHub Release published, npm publish failed
 
