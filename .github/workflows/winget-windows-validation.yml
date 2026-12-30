@@ -146,6 +146,7 @@ jobs:
           if (-not (Select-String -Path $installer.FullName -Pattern "Architecture: $expected" -Quiet)) {
             throw "installer manifest lacks Architecture: $expected for runner arch $arch"
           }
+          exit 0 # pwsh propagates winget's warning exit code otherwise
 
       - name: Install from local manifest
         if: inputs.run_install == 'true'
