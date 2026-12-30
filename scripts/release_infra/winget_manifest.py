@@ -140,6 +140,7 @@ def build_manifests(
 
     version_text = "\n".join(
         [
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{MANIFEST_VERSION}.schema.json",
             HEADER.rstrip(),
             f"PackageIdentifier: {package_identifier}",
             f"PackageVersion: {ver}",
@@ -151,6 +152,7 @@ def build_manifests(
     )
     installer_text = "\n".join(
         [
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{MANIFEST_VERSION}.schema.json",
             HEADER.rstrip(),
             f"PackageIdentifier: {package_identifier}",
             f"PackageVersion: {ver}",
@@ -164,6 +166,7 @@ def build_manifests(
         ]
     )
     locale_lines = [
+        f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{MANIFEST_VERSION}.schema.json",
         HEADER.rstrip(),
         f"PackageIdentifier: {package_identifier}",
         f"PackageVersion: {ver}",
@@ -185,8 +188,8 @@ def build_manifests(
         if value:
             locale_lines.append(f"{key}: {_yaml(value)}")
     # License precedes LicenseUrl in the schema; rebuild order explicitly.
-    locale_lines.insert(7, f"License: {_yaml(license_name)}")
-    locale_lines.insert(8, f"ShortDescription: {_yaml(short_description)}")
+    locale_lines.insert(8, f"License: {_yaml(license_name)}")
+    locale_lines.insert(9, f"ShortDescription: {_yaml(short_description)}")
     if moniker:
         locale_lines.append(f"Moniker: {_yaml(moniker)}")
     if tags:
