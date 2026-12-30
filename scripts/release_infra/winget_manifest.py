@@ -189,6 +189,7 @@ def build_manifests(
             locale_lines.append(f"{key}: {_yaml(value)}")
     # License precedes LicenseUrl in the schema; rebuild order explicitly.
     locale_lines.insert(7, f"License: {_yaml(license_name)}")
+    locale_lines.insert(8, f"ShortDescription: {_yaml(short_description)}")
     if moniker:
         locale_lines.append(f"Moniker: {_yaml(moniker)}")
     if tags:
@@ -220,12 +221,16 @@ def validate_manifests(manifests: dict[str, str], *, version: str, checksums: di
     installer = next(t for n, t in manifests.items() if n.endswith(".installer.yaml"))
     if "InstallerType: zip" not in installer or installer.count("NestedInstallerType: portable") == 0:
         raise WingetError("Installer manifest must use zip + portable nested installer.")
-    for sha in re.findall(r"InstallerSha256: (\S+)", installer):
-        if not SHA256_RE.match(sha) or sha not in checksums.values():
-            raise WingetError(f"InstallerSha256 {sha!r} is not a published SHA256SUMS digest.")
-    for url in re.findall(r"InstallerUrl: \"([^\"]+)\"", installer):
+    shas = re.findall(r"InstallerSha256: (\S+)", installer)
+    urls = re.findall(r"InstallerUrl: \"([^\"]+)\"", installer)
+    if len(urls) != len(shas):
+        raise WingetError("Every installer needs exactly one quoted InstallerUrl and InstallerSha256.")
+    for url, sha in zip(urls, shas):
         if not url.startswith("https://"):
             raise WingetError(f"InstallerUrl must be https, got {url!r}")
+        asset = url.rsplit("/", 1)[-1]
+        if not SHA256_RE.match(sha) or checksums.get(asset.lower()) != sha:
+            raise WingetError(f"InstallerSha256 for {asset!r} does not match SHA256SUMS.")
 
 
 def write_manifests(out_dir: Path, manifests: dict[str, str]) -> Path:
@@ -294,6 +299,15 @@ def open_or_reuse_pr(
     )
     if existing.returncode == 0 and existing.stdout.strip():
         return existing.stdout.strip()
+    merged = subprocess.run(
+        ["gh", "pr", "list", "--repo", target_repo, "--head", f"{head_owner}:{branch}",
+         "--state", "closed", "--json", "url,mergedAt",
+         "--jq", ".[] | select(.mergedAt) | .url"],
+        cwd=str(fork_repo), text=True, capture_output=True, check=False,
+    )
+    if merged.returncode == 0 and merged.stdout.strip():
+        # Already merged upstream (e.g. job re-run after merge): nothing to open.
+        return merged.stdout.strip().splitlines()[0].strip()
     created = subprocess.run(
         ["gh", "pr", "create", "--repo", target_repo, "--base", base_branch,
          "--head", f"{head_owner}:{branch}", "--title", title, "--body", body],
@@ -377,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
             slug = args.package_identifier.rsplit(".", 1)[-1].lower()
             branch = f"winget-{slug}-v{ver}"
             title = f"New package: {args.package_identifier} {ver}" if not (
-                args.fork_repo / rel_dir
+                args.fork_repo / rel_dir.parent
             ).exists() else f"{args.package_identifier} {ver}"
             sync_fork_branch(args.fork_repo, branch=branch, title=title, files=files)
             url = open_or_reuse_pr(

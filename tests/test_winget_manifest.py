@@ -66,10 +66,14 @@ class TestWingetManifest(unittest.TestCase):
         locale = manifests["curedbylethe.Engentic.locale.en-US.yaml"]
         self.assertIn('Publisher: "curedbylethe"', locale)
         self.assertIn('License: "MIT"', locale)
+        self.assertIn('ShortDescription: "Install shared agent skills."', locale)
         self.assertIn("ManifestType: defaultLocale", locale)
         winget_manifest.validate_manifests(
             manifests, version="1.2.3",
-            checksums={"x.zip": AMD64_SHA, "y.zip": ARM64_SHA},
+            checksums={
+                "engentic_1.2.3_windows_amd64.zip": AMD64_SHA,
+                "engentic_1.2.3_windows_arm64.zip": ARM64_SHA,
+            },
         )
 
     def test_generation_is_idempotent(self) -> None:
@@ -106,7 +110,25 @@ class TestWingetManifest(unittest.TestCase):
         with self.assertRaises(winget_manifest.WingetError):
             winget_manifest.validate_manifests(
                 tampered, version="1.2.3",
-                checksums={"x.zip": AMD64_SHA, "y.zip": ARM64_SHA},
+                checksums={
+                    "engentic_1.2.3_windows_amd64.zip": AMD64_SHA,
+                    "engentic_1.2.3_windows_arm64.zip": ARM64_SHA,
+                },
+            )
+
+    def test_validate_fails_on_swapped_arch_sha(self) -> None:
+        manifests = _build()
+        swapped = {
+            k: v.replace(AMD64_SHA, "@@").replace(ARM64_SHA, AMD64_SHA).replace("@@", ARM64_SHA)
+            for k, v in manifests.items()
+        }
+        with self.assertRaises(winget_manifest.WingetError):
+            winget_manifest.validate_manifests(
+                swapped, version="1.2.3",
+                checksums={
+                    "engentic_1.2.3_windows_amd64.zip": AMD64_SHA,
+                    "engentic_1.2.3_windows_arm64.zip": ARM64_SHA,
+                },
             )
 
     def test_sync_branch_and_pr_reuse_are_idempotent(self) -> None:

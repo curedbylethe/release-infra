@@ -206,6 +206,15 @@ jobs:
           name: ${{ inputs.checksums_artifact }}
           path: checksums
 
+      - name: Download SHA256SUMS from release when no artifact was supplied
+        if: steps.auth.outputs.enabled == 'true' && inputs.checksums_artifact == ''
+        env:
+          # Caller-repo token: the fork-scoped credential cannot read a private source repo.
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: gh release download "$TAG" --repo "$SOURCE_REPO" --pattern SHA256SUMS --dir checksums
+
       - name: Set up Python
         if: steps.auth.outputs.enabled == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -244,9 +253,6 @@ jobs:
           DEFAULT_LOCALE: ${{ inputs.default_locale }}
         run: |
           set -eu
-          if [ ! -f checksums/SHA256SUMS ]; then
-            gh release download "$TAG" --repo "$SOURCE_REPO" --pattern SHA256SUMS --dir checksums
-          fi
           version="${TAG#v}"
           fork_owner="${FORK_REPOSITORY%%/*}"
           args=(

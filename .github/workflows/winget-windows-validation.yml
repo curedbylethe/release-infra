@@ -91,10 +91,10 @@ jobs:
           $sums = Get-Content fixture/SHA256SUMS
           $amd = '${{ inputs.amd64_asset }}'
           $arm = '${{ inputs.arm64_asset }}'
-          if (-not $amd) { $amd = ($sums | Select-String '_windows_amd64\.zip$' | Select-Object -First 1).Line.Split('*')[-1].Trim() }
+          if (-not $amd) { $amd = (($sums | Select-String '_windows_amd64\.zip$' | Select-Object -First 1).Line -split '\s+\*?')[-1] }
           if (-not $arm) {
             $m = ($sums | Select-String '_windows_arm64\.zip$' | Select-Object -First 1)
-            if ($m) { $arm = $m.Line.Split('*')[-1].Trim() }
+            if ($m) { $arm = ($m.Line -split '\s+\*?')[-1] }
           }
           if (-not $amd) { throw "no *_windows_amd64.zip in SHA256SUMS for $tag" }
           "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -169,7 +169,8 @@ jobs:
           PACKAGE_IDENTIFIER: ${{ inputs.package_identifier || 'curedbylethe.Engentic' }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $bumped = ($env:VERSION -split '\.') | ForEach-Object { [int]$_ }
+          $core = ($env:VERSION -split '-')[0]
+          $bumped = ($core -split '\.') | ForEach-Object { [int]$_ }
           $bumped[-1] += 1
           $newVersion = ($bumped -join '.')
           Copy-Item manifests manifests-v2 -Recurse
