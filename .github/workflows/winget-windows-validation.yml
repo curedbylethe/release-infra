@@ -139,7 +139,7 @@ jobs:
           $out
           # Runner winget exits nonzero on warnings (e.g. schema-header pattern for
           # newer manifest versions); validation errors report failure instead.
-          if ($out -notmatch 'Manifest validation succeeded') { throw "winget validate failed: $out" }
+          if (($out | Out-String) -notmatch 'Manifest validation succeeded') { throw "winget validate failed: $out" }
           $arch = $env:PROCESSOR_ARCHITECTURE
           $expected = if ($arch -eq 'ARM64') { 'arm64' } else { 'x64' }
           $installer = Get-ChildItem manifests/*.installer.yaml | Select-Object -First 1
