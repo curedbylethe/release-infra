@@ -114,3 +114,33 @@ release patch --dry-run
 2. Run `actionlint .github/workflows/*.yml`.
 3. Run `release-preview --repo .` and inspect warnings for direct commits or unlabeled PRs.
 4. Run `release patch --dry-run --repo .` to confirm version resolution and preflight checks without mutating Git state.
+
+## Publish a Go library
+
+For a public module with a root `go.mod`, use the usual release preparation and
+tagging workflows. Leave `version_files` empty if the tag alone sets the version.
+Copy [the library configuration](../examples/go-library/.goreleaser.yaml) and
+adjust both file lists to match the repository. GoReleaser publishes metadata
+and checksums. Skip build and distribution jobs and omit `artifact_pattern`
+from the publish job.
+
+Add this job alongside `publish`. Replace both placeholders with the same
+merged release-infra commit SHA used by the publisher.
+
+```yaml
+  verify-module:
+    needs: publish
+    permissions:
+      contents: read
+    uses: curedbylethe/release-infra/.github/workflows/reusable-verify-go-module.yml@<SHA>
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+      release_infra_ref: <SHA>
+```
+
+The job reads the module path from the tagged `go.mod` and requests that
+version from `https://proxy.golang.org` in an empty module cache with the
+public checksum database enabled. This request prompts indexing. The verifier
+allows eight download attempts of up to 40 seconds each, 30 seconds apart.
+It checks the returned path, version and both checksums. If propagation takes
+longer, [retry verification](security-and-operations.md#github-release-published-go-proxy-verification-failed).

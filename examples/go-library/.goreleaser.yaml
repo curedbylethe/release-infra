@@ -1,0 +1,29 @@
+# Publish release metadata and checksums for the Go module.
+# Go modules are distributed from semantic Git tags; no binaries are built.
+version: 2
+
+builds:
+  - skip: true
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: go.mod
+    - glob: go.sum
+    - glob: LICENSE
+    - glob: README.md
+
+changelog:
+  disable: false
+
+release:
+  draft: false
+  mode: replace
+  replace_existing_draft: true
+  replace_existing_artifacts: true
+  extra_files:
+    - glob: go.mod
+    - glob: go.sum
+    - glob: LICENSE
+    - glob: README.md

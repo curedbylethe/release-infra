@@ -56,6 +56,8 @@ Dry runs check the remote branch and tags without fetching. Fetch first if the l
 
 After GoReleaser publishes, the finalization job downloads the published checksums for attestation and distribution. See [release recovery](docs/security-and-operations.md#partial-failure-recovery-runbooks).
 
+For a [public Go library](docs/onboarding-guide.md#publish-a-go-library), publish module metadata and checksums, then verify the exact tag through the Go module proxy.
+
 ## Repository onboarding overview
 
 1. Add `.release-infra.json` and `.release-it.json` from [`templates/onboarding/`](templates/onboarding/).

@@ -26,6 +26,7 @@ Every workflow sets top-level `permissions: contents: read`, uses `persist-crede
 | :------- | :-------------- | :--------------------------- |
 | `reusable-prepare-release.yml` | `contents: write`, `pull-requests: write` | `RELEASE_TOKEN` (optional, falls back to `github.token`) |
 | `reusable-tag-release.yml` | `contents: write` | `RELEASE_TOKEN` (optional, falls back to `github.token`) |
+| `reusable-verify-go-module.yml` | `contents: read` | None |
 | `reusable-build-go.yml` | `contents: read` | None |
 | `reusable-build-rust.yml` | `contents: read` | `BUILD_SECRET_1`, `BUILD_SECRET_2` (optional) |
 | `reusable-build-swift.yml` | `contents: read` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` (optional; keychain deleted in `always()` step) |
@@ -60,6 +61,16 @@ If neither tap App secrets nor `HOMEBREW_TAP_TOKEN` is configured, `reusable-dis
 1. Confirm that the published release includes `SHA256SUMS`.
 2. Fix the cause of the checksum download, attestation, or artifact upload failure.
 3. Select **Re-run failed jobs** in the original workflow run. The `finalize` job downloads the published checksums and uploads the checksums artifact after any required attestation. Distribution jobs can then run. GitHub Actions reuses the successful publish job.
+
+### GitHub Release published, Go proxy verification failed
+
+Confirm that the tag and release exist. Check the module path and major version
+in the tagged `go.mod` and inspect the download error. If the proxy is still
+indexing, wait and select **Re-run failed jobs** on the original release run.
+Only the read-only verifier needs to run again. A verification failure leaves
+the GitHub Release intact. Never republish, move or delete the tag. Investigate
+checksum mismatches before proceeding. A correction to published module
+contents requires a new version.
 
 ### GitHub Release published, Homebrew tap PR failed
 

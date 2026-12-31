@@ -1,0 +1,48 @@
+name: Verify published Go module
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Published root module tag, including the v prefix"
+        required: true
+        type: string
+      release_infra_ref:
+        description: "Same immutable release-infra commit as the workflow pin"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the published tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: repo
+          persist-credentials: false
+
+      - name: Check out release-infra
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: repo/go.mod
+          cache: false
+
+      - name: Verify the exact version through proxy.golang.org
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python3 ../tooling/scripts/release_infra/verify_go_module.py "$TAG"
+        working-directory: repo
