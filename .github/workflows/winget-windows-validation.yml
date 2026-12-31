@@ -1,0 +1,204 @@
+name: WinGet Windows Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: "owner/repo owning a published release with portable Windows zips"
+        required: true
+        default: "curedbylethe/Engentic"
+        type: string
+      tag:
+        description: "Existing release tag (empty = latest release of source_repo)"
+        required: false
+        default: ""
+        type: string
+      package_identifier:
+        description: "WinGet PackageIdentifier under test"
+        required: true
+        default: "curedbylethe.Engentic"
+        type: string
+      publisher:
+        required: true
+        default: "curedbylethe"
+        type: string
+      package_name:
+        required: true
+        default: "Engentic"
+        type: string
+      command:
+        required: true
+        default: "engentic"
+        type: string
+      amd64_asset:
+        description: "Windows amd64 zip asset (empty = auto-detect *_windows_amd64.zip)"
+        required: false
+        default: ""
+        type: string
+      arm64_asset:
+        description: "Windows arm64 zip asset (empty = auto-detect *_windows_arm64.zip; optional)"
+        required: false
+        default: ""
+        type: string
+      exe_name:
+        description: "Executable inside the zip (empty = <command>.exe)"
+        required: false
+        default: ""
+        type: string
+      run_install:
+        description: "Also run local-manifest install, fresh-shell smoke, upgrade, uninstall"
+        required: false
+        default: "false"
+        type: string
+  pull_request:
+    paths:
+      - "scripts/release_infra/winget_manifest.py"
+      - "tests/test_winget_manifest.py"
+      - ".github/workflows/winget-windows-validation.yml"
+      - ".github/workflows/reusable-distribute-winget.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-on-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout release-infra
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Resolve release and assets
+        id: fixture
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          SOURCE_REPO: ${{ inputs.source_repo || 'curedbylethe/Engentic' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:INPUT_TAG
+          if (-not $tag) {
+            $tag = gh release view --repo $env:SOURCE_REPO --json tagName --jq .tagName
+          }
+          gh release download $tag --repo $env:SOURCE_REPO --pattern SHA256SUMS --dir fixture
+          $sums = Get-Content fixture/SHA256SUMS
+          $amd = '${{ inputs.amd64_asset }}'
+          $arm = '${{ inputs.arm64_asset }}'
+          if (-not $amd) { $amd = (($sums | Select-String '_windows_amd64\.zip$' | Select-Object -First 1).Line -split '\s+\*?')[-1] }
+          if (-not $arm) {
+            $m = ($sums | Select-String '_windows_arm64\.zip$' | Select-Object -First 1)
+            if ($m) { $arm = ($m.Line -split '\s+\*?')[-1] }
+          }
+          if (-not $amd) { throw "no *_windows_amd64.zip in SHA256SUMS for $tag" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "amd64_asset=$amd" >> $env:GITHUB_OUTPUT
+          "arm64_asset=$arm" >> $env:GITHUB_OUTPUT
+          "version=$($tag -replace '^v','')" >> $env:GITHUB_OUTPUT
+
+      - name: Generate manifests
+        shell: pwsh
+        env:
+          TAG: ${{ steps.fixture.outputs.tag }}
+          VERSION: ${{ steps.fixture.outputs.version }}
+          AMD64_ASSET: ${{ steps.fixture.outputs.amd64_asset }}
+          ARM64_ASSET: ${{ steps.fixture.outputs.arm64_asset }}
+          PACKAGE_IDENTIFIER: ${{ inputs.package_identifier || 'curedbylethe.Engentic' }}
+          PUBLISHER: ${{ inputs.publisher || 'curedbylethe' }}
+          PACKAGE_NAME: ${{ inputs.package_name || 'Engentic' }}
+          COMMAND: ${{ inputs.command || 'engentic' }}
+          SOURCE_REPO: ${{ inputs.source_repo || 'curedbylethe/Engentic' }}
+          EXE_NAME: ${{ inputs.exe_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $args = @(
+            'scripts/release_infra/winget_manifest.py',
+            '--version', $env:VERSION, '--tag', $env:TAG, '--source-repo', $env:SOURCE_REPO,
+            '--package-identifier', $env:PACKAGE_IDENTIFIER, '--publisher', $env:PUBLISHER,
+            '--package-name', $env:PACKAGE_NAME, '--command', $env:COMMAND,
+            '--license', 'MIT', '--short-description', 'WinGet validation fixture.',
+            '--checksums', 'fixture/SHA256SUMS', '--out-dir', 'manifests',
+            '--amd64-asset', $env:AMD64_ASSET
+          )
+          if ($env:ARM64_ASSET) { $args += @('--arm64-asset', $env:ARM64_ASSET) }
+          if ($env:EXE_NAME) { $args += @('--exe-name', $env:EXE_NAME) }
+          python $args
+
+      - name: Validate manifests with winget
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = winget validate --manifest manifests 2>&1
+          $out
+          # Runner winget exits nonzero on warnings (e.g. schema-header pattern for
+          # newer manifest versions); validation errors report failure instead.
+          if (($out | Out-String) -notmatch 'Manifest validation succeeded') { throw "winget validate failed: $out" }
+          $arch = $env:PROCESSOR_ARCHITECTURE
+          $expected = if ($arch -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $installer = Get-ChildItem manifests/*.installer.yaml | Select-Object -First 1
+          if (-not (Select-String -Path $installer.FullName -Pattern "Architecture: $expected" -Quiet)) {
+            throw "installer manifest lacks Architecture: $expected for runner arch $arch"
+          }
+          exit 0 # pwsh propagates winget's warning exit code otherwise
+
+      - name: Install from local manifest
+        if: inputs.run_install == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          winget install --manifest manifests --accept-package-agreements --accept-source-agreements --disable-interactivity
+
+      - name: Smoke command in fresh shell
+        if: inputs.run_install == 'true'
+        shell: pwsh
+        env:
+          COMMAND: ${{ inputs.command || 'engentic' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $freshPath = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' +
+                      [Environment]::GetEnvironmentVariable('PATH','User')
+          $cmd = $env:COMMAND
+          pwsh -NoProfile -Command "`$env:PATH='$freshPath'; & $cmd --version; if (`$LASTEXITCODE -ne 0) { & $cmd --help }"
+
+      - name: Upgrade via bumped local manifest
+        if: inputs.run_install == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.fixture.outputs.version }}
+          PACKAGE_IDENTIFIER: ${{ inputs.package_identifier || 'curedbylethe.Engentic' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $core = ($env:VERSION -split '-')[0]
+          $bumped = ($core -split '\.') | ForEach-Object { [int]$_ }
+          $bumped[-1] += 1
+          $newVersion = ($bumped -join '.')
+          Copy-Item manifests manifests-v2 -Recurse
+          Get-ChildItem manifests-v2/*.yaml | ForEach-Object {
+            # Bump PackageVersion only; InstallerUrl must keep the real release tag.
+            (Get-Content $_.FullName -Raw) -replace '(?m)^PackageVersion: .*$', "PackageVersion: $newVersion" |
+              Set-Content $_.FullName -NoNewline
+          }
+          winget install --manifest manifests-v2 --accept-package-agreements --accept-source-agreements --disable-interactivity
+          winget list --id $env:PACKAGE_IDENTIFIER
+
+      - name: Uninstall
+        if: inputs.run_install == 'true'
+        shell: pwsh
+        env:
+          PACKAGE_IDENTIFIER: ${{ inputs.package_identifier || 'curedbylethe.Engentic' }}
+          COMMAND: ${{ inputs.command || 'engentic' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          winget uninstall --id $env:PACKAGE_IDENTIFIER --disable-interactivity
+          $freshPath = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' +
+                      [Environment]::GetEnvironmentVariable('PATH','User')
+          $cmd = $env:COMMAND
+          $found = pwsh -NoProfile -Command "`$env:PATH='$freshPath'; Get-Command $cmd -ErrorAction SilentlyContinue"
+          if ($found) { throw "command $cmd still resolvable after uninstall" }

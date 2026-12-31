@@ -1,0 +1,282 @@
+name: Reusable Distribute WinGet
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Published release tag (for example v1.2.3)"
+        required: true
+        type: string
+      package_identifier:
+        description: "WinGet PackageIdentifier (for example curedbylethe.Engentic)"
+        required: true
+        type: string
+      publisher:
+        description: "Publisher display name for the locale manifest"
+        required: true
+        type: string
+      package_name:
+        description: "Package display name for the locale manifest"
+        required: true
+        type: string
+      command:
+        description: "Portable command alias (without .exe)"
+        required: true
+        type: string
+      license:
+        description: "SPDX license identifier (for example MIT)"
+        required: true
+        type: string
+      short_description:
+        description: "Short description (required by winget-pkgs)"
+        required: true
+        type: string
+      fork_repository:
+        description: "Maintainer fork of microsoft/winget-pkgs (owner/repo)"
+        required: true
+        type: string
+      release_infra_ref:
+        description: "Pinned commit SHA or tag of curedbylethe/release-infra"
+        required: true
+        type: string
+      amd64_asset:
+        description: "Windows amd64 portable .zip filename in SHA256SUMS"
+        required: false
+        default: ""
+        type: string
+      arm64_asset:
+        description: "Windows arm64 portable .zip filename in SHA256SUMS"
+        required: false
+        default: ""
+        type: string
+      single_asset:
+        description: "Single-architecture portable .zip filename in SHA256SUMS"
+        required: false
+        default: ""
+        type: string
+      single_arch:
+        description: "Architecture for single_asset: x64, arm64, or x86"
+        required: false
+        default: "x64"
+        type: string
+      exe_name:
+        description: "Executable inside the zip (defaults to <command>.exe)"
+        required: false
+        default: ""
+        type: string
+      nested_prefix:
+        description: "Directory prefix of the executable inside the zip (for example bin/)"
+        required: false
+        default: ""
+        type: string
+      checksums_artifact:
+        description: "Optional SHA256SUMS artifact name (defaults to checksums-<tag>)"
+        required: false
+        default: ""
+        type: string
+      description:
+        description: "Optional long description"
+        required: false
+        default: ""
+        type: string
+      homepage:
+        description: "Optional project homepage URL (PackageUrl)"
+        required: false
+        default: ""
+        type: string
+      author:
+        description: "Optional author name"
+        required: false
+        default: ""
+        type: string
+      publisher_url:
+        description: "Optional publisher URL"
+        required: false
+        default: ""
+        type: string
+      publisher_support_url:
+        description: "Optional publisher support URL"
+        required: false
+        default: ""
+        type: string
+      license_url:
+        description: "Optional license URL"
+        required: false
+        default: ""
+        type: string
+      moniker:
+        description: "Optional package moniker"
+        required: false
+        default: ""
+        type: string
+      tags:
+        description: "Optional comma-separated tags"
+        required: false
+        default: ""
+        type: string
+      release_notes_url:
+        description: "Optional release notes URL"
+        required: false
+        default: ""
+        type: string
+      installation_notes:
+        description: "Optional installation notes"
+        required: false
+        default: ""
+        type: string
+      default_locale:
+        description: "Manifest default locale"
+        required: false
+        default: "en-US"
+        type: string
+    secrets:
+      WINGET_FORK_TOKEN:
+        description: "Fine-grained PAT with Contents and Pull Requests write on fork_repository (recommended)"
+        required: false
+      WINGET_APP_ID:
+        description: "Optional GitHub App ID for short-lived fork token minting"
+        required: false
+      WINGET_APP_PRIVATE_KEY:
+        description: "Optional GitHub App private key for short-lived fork token minting"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-winget-${{ inputs.fork_repository }}-${{ inputs.package_identifier }}
+  cancel-in-progress: false
+
+jobs:
+  submit-manifests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Detect optional GitHub App credentials
+        id: has-app
+        env:
+          HAS_APP: ${{ secrets.WINGET_APP_ID != '' && secrets.WINGET_APP_PRIVATE_KEY != '' }}
+        run: echo "present=${HAS_APP}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint optional GitHub App token for fork repository
+        id: app-token
+        if: steps.has-app.outputs.present == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.WINGET_APP_ID }}
+          private-key: ${{ secrets.WINGET_APP_PRIVATE_KEY }}
+          repositories: ${{ inputs.fork_repository }}
+
+      - name: Determine fork credentials
+        id: auth
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          PAT_TOKEN: ${{ secrets.WINGET_FORK_TOKEN }}
+        run: |
+          set -eu
+          if [ -n "$APP_TOKEN" ] || [ -n "$PAT_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "WinGet manifest submission skipped: configure WINGET_APP_ID/WINGET_APP_PRIVATE_KEY or WINGET_FORK_TOKEN. The published GitHub Release is unaffected." >&2
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release-infra
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curedbylethe/release-infra
+          ref: ${{ inputs.release_infra_ref }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Checkout winget-pkgs fork
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.fork_repository }}
+          path: winget-fork
+          token: ${{ steps.app-token.outputs.token || secrets.WINGET_FORK_TOKEN }}
+
+      - name: Download checksums artifact
+        if: steps.auth.outputs.enabled == 'true' && inputs.checksums_artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.checksums_artifact }}
+          path: checksums
+
+      - name: Download SHA256SUMS from release when no artifact was supplied
+        if: steps.auth.outputs.enabled == 'true' && inputs.checksums_artifact == ''
+        env:
+          # Caller-repo token: the fork-scoped credential cannot read a private source repo.
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: gh release download "$TAG" --repo "$SOURCE_REPO" --pattern SHA256SUMS --dir checksums
+
+      - name: Set up Python
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Generate manifests and open idempotent PR
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.WINGET_FORK_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          PACKAGE_IDENTIFIER: ${{ inputs.package_identifier }}
+          PUBLISHER: ${{ inputs.publisher }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          COMMAND: ${{ inputs.command }}
+          LICENSE_NAME: ${{ inputs.license }}
+          SHORT_DESCRIPTION: ${{ inputs.short_description }}
+          FORK_REPOSITORY: ${{ inputs.fork_repository }}
+          SOURCE_REPO: ${{ github.repository }}
+          AMD64_ASSET: ${{ inputs.amd64_asset }}
+          ARM64_ASSET: ${{ inputs.arm64_asset }}
+          SINGLE_ASSET: ${{ inputs.single_asset }}
+          SINGLE_ARCH: ${{ inputs.single_arch }}
+          EXE_NAME: ${{ inputs.exe_name }}
+          NESTED_PREFIX: ${{ inputs.nested_prefix }}
+          DESCRIPTION: ${{ inputs.description }}
+          HOMEPAGE: ${{ inputs.homepage }}
+          AUTHOR: ${{ inputs.author }}
+          PUBLISHER_URL: ${{ inputs.publisher_url }}
+          PUBLISHER_SUPPORT_URL: ${{ inputs.publisher_support_url }}
+          LICENSE_URL: ${{ inputs.license_url }}
+          MONIKER: ${{ inputs.moniker }}
+          TAGS: ${{ inputs.tags }}
+          RELEASE_NOTES_URL: ${{ inputs.release_notes_url }}
+          INSTALLATION_NOTES: ${{ inputs.installation_notes }}
+          DEFAULT_LOCALE: ${{ inputs.default_locale }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          fork_owner="${FORK_REPOSITORY%%/*}"
+          args=(
+            --version "$version" --tag "$TAG" --source-repo "$SOURCE_REPO"
+            --package-identifier "$PACKAGE_IDENTIFIER" --publisher "$PUBLISHER"
+            --package-name "$PACKAGE_NAME" --command "$COMMAND"
+            --license "$LICENSE_NAME" --short-description "$SHORT_DESCRIPTION"
+            --checksums checksums/SHA256SUMS --out-dir "$RUNNER_TEMP/winget-manifests"
+            --fork-repo winget-fork --fork-owner "$fork_owner" --open-pr
+            --default-locale "$DEFAULT_LOCALE" --single-arch "$SINGLE_ARCH"
+          )
+          [ -n "$AMD64_ASSET" ] && args+=(--amd64-asset "$AMD64_ASSET")
+          [ -n "$ARM64_ASSET" ] && args+=(--arm64-asset "$ARM64_ASSET")
+          [ -n "$SINGLE_ASSET" ] && args+=(--single-asset "$SINGLE_ASSET")
+          [ -n "$EXE_NAME" ] && args+=(--exe-name "$EXE_NAME")
+          [ -n "$NESTED_PREFIX" ] && args+=(--nested-prefix "$NESTED_PREFIX")
+          [ -n "$DESCRIPTION" ] && args+=(--description "$DESCRIPTION")
+          [ -n "$HOMEPAGE" ] && args+=(--homepage "$HOMEPAGE")
+          [ -n "$AUTHOR" ] && args+=(--author "$AUTHOR")
+          [ -n "$PUBLISHER_URL" ] && args+=(--publisher-url "$PUBLISHER_URL")
+          [ -n "$PUBLISHER_SUPPORT_URL" ] && args+=(--publisher-support-url "$PUBLISHER_SUPPORT_URL")
+          [ -n "$LICENSE_URL" ] && args+=(--license-url "$LICENSE_URL")
+          [ -n "$MONIKER" ] && args+=(--moniker "$MONIKER")
+          [ -n "$TAGS" ] && args+=(--tags "$TAGS")
+          [ -n "$RELEASE_NOTES_URL" ] && args+=(--release-notes-url "$RELEASE_NOTES_URL")
+          [ -n "$INSTALLATION_NOTES" ] && args+=(--installation-notes "$INSTALLATION_NOTES")
+          python3 tooling/scripts/release_infra/winget_manifest.py "${args[@]}"
